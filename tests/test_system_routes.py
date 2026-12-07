@@ -21,6 +21,14 @@ def test_system_status_and_overview_endpoints():
     assert overview.json()["status"] == "ready"
 
 
+def test_dashboard_page_is_available():
+    response = client.get("/dashboard")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert "전략 성과 대시보드" in response.text
+
+
 def test_scheduler_start_and_stop_routes():
     response = client.post("/api/v1/system/scheduler/start", json={"symbol": "AAPL", "interval_seconds": 30})
     assert response.status_code == 200

@@ -46,6 +46,8 @@ copy .env.example .env
 uvicorn app.main:app --reload
 ```
 
+Open the dashboard at `http://localhost:8000/dashboard`. It shows system status and lets you run a backtest and walk-forward strategy evaluation using closing prices you provide.
+
 5. Run the app in production-like container mode:
 
 ```bash

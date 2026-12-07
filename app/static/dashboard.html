@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101820">
+  <title>EvoTrade AI | 대시보드</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101820;
+      --panel: #18232d;
+      --panel-soft: #1d2b36;
+      --line: #2b3a46;
+      --text: #edf3f5;
+      --muted: #9aabb5;
+      --mint: #83e0bd;
+      --blue: #91baff;
+      --red: #ff9a9a;
+      --yellow: #f0ca77;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse at 70% -15%, #243b49 0, transparent 48%), var(--bg);
+      color: var(--text);
+      font: 15px/1.55 Inter, "Segoe UI", "Malgun Gothic", sans-serif;
+    }
+
+    a { color: var(--mint); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; }
+
+    .shell { max-width: 1180px; margin: 0 auto; padding: 28px 22px 56px; }
+    header, .topline, .section-heading, .result-heading, .status-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    header { margin-bottom: 34px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 750; }
+    .brand-mark {
+      display: grid;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      border-radius: 12px;
+      background: var(--mint);
+      color: #10251e;
+      font-size: 18px;
+      font-weight: 900;
+    }
+
+    nav { display: flex; gap: 20px; color: var(--muted); font-size: 14px; }
+    h1 { margin: 0; font-size: clamp(27px, 4vw, 38px); letter-spacing: -1.2px; }
+    h2 { margin: 0; font-size: 18px; }
+    h3 { margin: 0 0 8px; font-size: 15px; }
+    p { margin: 0; }
+    .subtitle { margin-top: 8px; color: var(--muted); }
+    .eyebrow { color: var(--mint); font-size: 12px; font-weight: 750; letter-spacing: 1.2px; text-transform: uppercase; }
+    .hero { margin-bottom: 24px; }
+
+    .notice {
+      margin: 24px 0;
+      padding: 13px 16px;
+      border: 1px solid #6b5930;
+      border-radius: 12px;
+      background: #332c1e;
+      color: #f5dfaa;
+    }
+
+    .notice strong { color: #fff0c8; }
+    .layout { display: grid; grid-template-columns: minmax(290px, 0.88fr) minmax(0, 1.55fr); gap: 20px; align-items: start; }
+    .panel, .metric, .status-card { border: 1px solid var(--line); border-radius: 16px; background: rgba(24, 35, 45, 0.94); }
+    .panel { padding: 22px; }
+    .panel + .panel { margin-top: 20px; }
+    .section-heading { align-items: flex-start; margin-bottom: 18px; }
+    .section-copy { margin-top: 5px; color: var(--muted); font-size: 13px; }
+
+    .status-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 22px 0; }
+    .status-card { min-height: 92px; padding: 14px 16px; }
+    .status-label { color: var(--muted); font-size: 12px; }
+    .status-value { display: block; margin-top: 7px; font-size: 17px; font-weight: 700; }
+    .status-value.good { color: var(--mint); }
+    .status-value.warn { color: var(--yellow); }
+    .status-top { margin-bottom: 12px; }
+    .updated { color: var(--muted); font-size: 12px; }
+
+    label { display: block; margin: 16px 0 7px; font-size: 13px; font-weight: 650; }
+    input, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      outline: none;
+      background: #111b23;
+      color: var(--text);
+      padding: 11px 12px;
+    }
+    input:focus, textarea:focus { border-color: var(--mint); }
+    textarea { min-height: 106px; resize: vertical; }
+    .helper { margin-top: 7px; color: var(--muted); font-size: 12px; }
+    .sample-warning { color: var(--yellow); }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+    .button {
+      display: inline-flex;
+      min-height: 42px;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-soft);
+      color: var(--text);
+      padding: 9px 14px;
+      font-weight: 700;
+    }
+    .button:hover { filter: brightness(1.12); }
+    .button.primary { border-color: var(--mint); background: var(--mint); color: #10251e; }
+    .button:disabled { cursor: wait; opacity: 0.65; }
+    .form-actions { display: flex; gap: 10px; margin-top: 18px; }
+    .form-actions .button { flex: 1; }
+
+    .result-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .metric { padding: 15px; background: #14202a; }
+    .metric-label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+    .metric-value { display: block; margin-top: 7px; font-size: 21px; font-weight: 760; }
+    .metric-detail { margin-top: 5px; color: var(--muted); font-size: 12px; }
+    .result-placeholder, .error-box {
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      color: var(--muted);
+      padding: 22px;
+      text-align: center;
+    }
+    .error-box { border-style: solid; border-color: #784343; background: #321f23; color: #ffd2d2; text-align: left; }
+    .pill { display: inline-flex; align-items: center; border-radius: 999px; background: #263640; color: var(--muted); padding: 4px 10px; font-size: 12px; font-weight: 700; }
+    .pill.good { background: #18392f; color: var(--mint); }
+    .pill.bad { background: #43282b; color: var(--red); }
+    .reason-list { margin: 10px 0 0; padding-left: 20px; color: var(--yellow); }
+    .explain-list { display: grid; gap: 15px; margin: 0; padding: 0; list-style: none; }
+    .explain-list li { padding-left: 13px; border-left: 2px solid #3c5962; }
+    .explain-list strong { display: block; margin-bottom: 3px; }
+    .explain-list span { color: var(--muted); font-size: 13px; }
+    .footnote { margin-top: 17px; color: var(--muted); font-size: 12px; }
+    .hidden { display: none !important; }
+    footer { margin-top: 26px; color: var(--muted); font-size: 12px; text-align: center; }
+
+    @media (max-width: 820px) {
+      .layout { grid-template-columns: 1fr; }
+      .status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .shell { padding: 20px 14px 40px; }
+      header { align-items: flex-start; }
+      nav { gap: 10px; font-size: 12px; }
+      .status-grid { gap: 8px; }
+      .status-card { padding: 12px; }
+      .panel { padding: 17px; }
+      .form-row { grid-template-columns: 1fr; gap: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div class="brand"><span class="brand-mark">E</span><span>EvoTrade <span style="color: var(--mint)">AI</span></span></div>
+      <nav aria-label="빠른 링크">
+        <a href="/docs">API 문서</a>
+        <a href="/health">헬스 체크</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <p class="eyebrow">Strategy lab · Paper trading</p>
+      <h1>전략 성과 대시보드</h1>
+      <p class="subtitle">전략을 백테스트하고, 구간별 검증 및 시스템 상태를 확인합니다.</p>
+    </section>
+
+    <div class="notice">
+      <strong>모의 평가 전용:</strong> 이 화면의 자동화 실행은 성과를 평가할 뿐 주문하지 않습니다.
+      승인 표시는 현재의 단순 규칙을 통과했다는 뜻이며 수익을 보장하지 않습니다.
+    </div>
+
+    <section aria-labelledby="status-title">
+      <div class="status-top">
+        <div>
+          <h2 id="status-title">시스템 상태</h2>
+          <p class="section-copy">서버 설정 및 자동화 스케줄러 상태</p>
+        </div>
+        <button class="button" id="refresh-status" type="button">상태 새로고침</button>
+      </div>
+      <div class="status-grid">
+        <article class="status-card"><span class="status-label">API 서버</span><strong class="status-value" id="server-status">확인 중</strong></article>
+        <article class="status-card"><span class="status-label">실행 모드</span><strong class="status-value" id="trading-mode">-</strong></article>
+        <article class="status-card"><span class="status-label">Alpaca 키 설정</span><strong class="status-value" id="alpaca-status">-</strong></article>
+        <article class="status-card"><span class="status-label">자동화 스케줄러</span><strong class="status-value" id="scheduler-status">-</strong></article>
+      </div>
+      <p class="updated" id="status-updated" aria-live="polite"></p>
+    </section>
+
+    <div class="layout" style="margin-top: 23px">
+      <section class="panel" aria-labelledby="run-title">
+        <div class="section-heading">
+          <div>
+            <h2 id="run-title">전략 평가 실행</h2>
+            <p class="section-copy">백테스트 + 워크포워드 검증 + 승인 게이트</p>
+          </div>
+        </div>
+        <form id="evaluation-form">
+          <div class="form-row">
+            <div>
+              <label for="symbol">종목 코드</label>
+              <input id="symbol" name="symbol" value="AAPL" maxlength="16" required>
+            </div>
+            <div>
+              <label for="initial-cash">초기 자금 (USD)</label>
+              <input id="initial-cash" name="initial-cash" type="number" min="1" step="1000" value="100000" required>
+            </div>
+          </div>
+          <label for="closes">종가 목록 (시간순)</label>
+          <textarea id="closes" name="closes" spellcheck="false">100, 101, 99, 102, 103, 101, 104, 106, 105, 108</textarea>
+          <p class="helper">각 숫자는 한 기간(예: 일봉)의 종가입니다. 쉼표 또는 줄바꿈으로 구분하세요.</p>
+          <p class="helper sample-warning">위 숫자는 입력 형식을 보여주는 가상 예시이며 실제 시장 가격이 아닙니다. 실제 평가에는 신뢰할 수 있는 실제 종가를 넣으세요.</p>
+          <div class="form-actions">
+            <button class="button primary" id="run-button" type="submit">평가 실행</button>
+            <button class="button" id="load-example" type="button">예시값 다시 넣기</button>
+          </div>
+        </form>
+        <p class="footnote">현재 등록 전략: moving_average_crossover (3기간·5기간 이동평균 비교)</p>
+      </section>
+
+      <div>
+        <section class="panel" aria-labelledby="results-title">
+          <div class="section-heading">
+            <div>
+              <h2 id="results-title">평가 결과</h2>
+              <p class="section-copy" id="result-caption">평가를 실행하면 지표가 여기에 표시됩니다.</p>
+            </div>
+            <span class="pill" id="approval-pill">대기 중</span>
+          </div>
+          <div id="result-placeholder" class="result-placeholder">종목과 종가를 입력하고 평가를 실행하세요.</div>
+          <div id="result-error" class="error-box hidden" role="alert"></div>
+          <div id="result-content" class="hidden">
+            <div class="result-grid">
+              <article class="metric">
+                <span class="metric-label">전체 백테스트 수익률</span>
+                <strong class="metric-value" id="backtest-return">-</strong>
+                <p class="metric-detail">전체 입력 구간의 최종 자산 변화율</p>
+              </article>
+              <article class="metric">
+                <span class="metric-label">워크포워드 평균 수익률</span>
+                <strong class="metric-value" id="walkforward-return">-</strong>
+                <p class="metric-detail">분리된 테스트 구간 수익률의 평균</p>
+              </article>
+              <article class="metric">
+                <span class="metric-label">최종 자산</span>
+                <strong class="metric-value" id="final-equity">-</strong>
+                <p class="metric-detail">현금 + 보유 포지션 평가액</p>
+              </article>
+              <article class="metric">
+                <span class="metric-label">최대 낙폭</span>
+                <strong class="metric-value" id="max-drawdown">-</strong>
+                <p class="metric-detail">자산 곡선의 고점 대비 최대 하락폭</p>
+              </article>
+              <article class="metric">
+                <span class="metric-label">Sharpe 비율 (간이)</span>
+                <strong class="metric-value" id="sharpe-ratio">-</strong>
+                <p class="metric-detail">기간 수익률 변동 대비 평균 수익률</p>
+              </article>
+              <article class="metric">
+                <span class="metric-label">체결 건수</span>
+                <strong class="metric-value" id="trade-count">-</strong>
+                <p class="metric-detail">매수·매도 기록 수 (왕복 거래 수 아님)</p>
+              </article>
+            </div>
+            <div style="margin-top: 17px">
+              <h3>승인 판단 근거</h3>
+              <p class="section-copy" id="reasons">-</p>
+            </div>
+            <p class="footnote" id="fold-note"></p>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="guide-title">
+          <div class="section-heading">
+            <div>
+              <h2 id="guide-title">지표 읽는 법</h2>
+              <p class="section-copy">수익률 응답은 소수로 계산되어 화면에서 백분율로 표시됩니다.</p>
+            </div>
+          </div>
+          <ul class="explain-list">
+            <li><strong>approved</strong><span>현재 승인 기준 통과 여부입니다. 전체 수익률·워크포워드 평균이 0 이상, 양수 테스트 구간이 최소 1개, 최대 낙폭 40% 이하가 기준입니다. 미래 성과를 의미하지 않습니다.</span></li>
+            <li><strong>backtest_return</strong><span>초기 자금 대비 최종 자산의 변화율입니다. 예를 들어 0.02는 +2%, -0.02는 -2%입니다. 수수료·슬리피지 반영은 없습니다.</span></li>
+            <li><strong>walkforward_average_return</strong><span>가격 목록을 학습 구간과 테스트 구간으로 나눠 계산한 테스트 수익률 평균입니다. 이 구현은 각 구간에 같은 고정 전략을 적용하며, 모델이 학습하거나 전략을 바꾸지는 않습니다.</span></li>
+            <li><strong>reasons</strong><span>승인되지 않은 경우 통과하지 못한 기준이 나옵니다. 빈 목록이면 현재 기준에서 실패 사유가 없다는 뜻이지, 전략이 안전하거나 수익성 있다는 보장은 아닙니다.</span></li>
+          </ul>
+          <p class="footnote">짧거나 가상인 가격 자료로 나온 결과는 실제 투자 판단에 사용할 수 없습니다. 현재 검증은 교육·개발용 단순 백테스트입니다.</p>
+        </section>
+      </div>
+    </div>
+    <footer>EvoTrade AI · 기본 실행 모드는 Paper Trading입니다. 실제 주문은 별도의 API 기능입니다.</footer>
+  </main>
+
+  <script>
+    const exampleCloses = "100, 101, 99, 102, 103, 101, 104, 106, 105, 108";
+    const $ = (id) => document.getElementById(id);
+
+    function setStatusValue(id, text, good) {
+      const element = $(id);
+      element.textContent = text;
+      element.className = `status-value ${good ? "good" : "warn"}`;
+    }
+
+    async function requestJson(url, options) {
+      const response = await fetch(url, options);
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = payload.detail || payload.message || `요청 실패 (${response.status})`;
+        throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+      }
+      return payload;
+    }
+
+    async function refreshStatus() {
+      setStatusValue("server-status", "확인 중", false);
+      try {
+        const status = await requestJson("/api/v1/system/status");
+        setStatusValue("server-status", status.status === "ready" ? "정상" : status.status, status.status === "ready");
+        setStatusValue("trading-mode", status.mode === "paper_trading_only" ? "Paper Trading" : status.mode, true);
+        setStatusValue("alpaca-status", status.alpaca_configured ? "키 설정됨" : "키 미설정", Boolean(status.alpaca_configured));
+        const scheduler = status.scheduler || {};
+        setStatusValue("scheduler-status", scheduler.running ? `실행 중 · ${scheduler.symbol}` : "정지", Boolean(scheduler.running));
+        $("status-updated").textContent = `마지막 확인: ${new Date().toLocaleTimeString("ko-KR")} · 가동 ${status.uptime_seconds}초`;
+      } catch (error) {
+        setStatusValue("server-status", "연결 실패", false);
+        setStatusValue("trading-mode", "-", false);
+        setStatusValue("alpaca-status", "-", false);
+        setStatusValue("scheduler-status", "-", false);
+        $("status-updated").textContent = error.message;
+      }
+    }
+
+    function parseCloses(raw) {
+      const entries = raw.split(/[,\s]+/).filter(Boolean);
+      const values = entries.map(Number);
+      if (values.length < 8) throw new Error("평가에는 종가가 최소 8개 필요합니다.");
+      if (values.some((value) => !Number.isFinite(value) || value <= 0)) {
+        throw new Error("종가는 0보다 큰 숫자만 입력해 주세요.");
+      }
+      return values;
+    }
+
+    function formatPercent(value) {
+      return `${(value * 100).toFixed(2)}%`;
+    }
+
+    function formatMoney(value) {
+      return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
+    }
+
+    function showFailure(error) {
+      $("result-content").classList.add("hidden");
+      $("result-placeholder").classList.add("hidden");
+      $("result-error").textContent = error.message;
+      $("result-error").classList.remove("hidden");
+    }
+
+    $("refresh-status").addEventListener("click", refreshStatus);
+    $("load-example").addEventListener("click", () => { $("closes").value = exampleCloses; });
+
+    $("evaluation-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = $("run-button");
+      button.disabled = true;
+      button.textContent = "평가 중...";
+      $("result-placeholder").classList.add("hidden");
+      $("result-error").classList.add("hidden");
+      $("result-content").classList.add("hidden");
+
+      try {
+        const symbol = $("symbol").value.trim().toUpperCase();
+        const closes = parseCloses($("closes").value);
+        const initialCash = Number($("initial-cash").value);
+        if (!symbol) throw new Error("종목 코드를 입력해 주세요.");
+        if (!Number.isFinite(initialCash) || initialCash <= 0) throw new Error("초기 자금은 0보다 큰 숫자여야 합니다.");
+
+        const [evaluation, backtest] = await Promise.all([
+          requestJson("/api/v1/automation/run-cycle", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ symbol, closes, strategy_name: "moving_average_crossover" }),
+          }),
+          requestJson("/api/v1/backtest/run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ symbol, closes, strategy_name: "moving_average_crossover", initial_cash: initialCash }),
+          }),
+        ]);
+
+        if (evaluation.status !== "ok") throw new Error(evaluation.reason || "평가를 완료하지 못했습니다.");
+        $("approval-pill").textContent = evaluation.approved ? "기준 통과" : "기준 미통과";
+        $("approval-pill").className = `pill ${evaluation.approved ? "good" : "bad"}`;
+        $("result-caption").textContent = `${symbol} · ${closes.length}개 종가 · moving_average_crossover`;
+        $("backtest-return").textContent = formatPercent(backtest.total_return);
+        $("walkforward-return").textContent = formatPercent(evaluation.walkforward_average_return);
+        $("final-equity").textContent = formatMoney(backtest.final_equity);
+        $("max-drawdown").textContent = formatPercent(backtest.max_drawdown);
+        $("sharpe-ratio").textContent = Number(backtest.sharpe_ratio).toFixed(2);
+        $("trade-count").textContent = `${backtest.trade_count}건`;
+        $("reasons").textContent = evaluation.reasons && evaluation.reasons.length
+          ? evaluation.reasons.join(" · ")
+          : "현재 승인 기준에서 미통과 항목 없음";
+        $("fold-note").textContent = `워크포워드 양수 테스트 구간: ${evaluation.pass_count}개 · 초기 자금: ${formatMoney(backtest.initial_cash)} · 최종 현금: ${formatMoney(backtest.final_cash)}`;
+        $("result-content").classList.remove("hidden");
+      } catch (error) {
+        showFailure(error);
+      } finally {
+        button.disabled = false;
+        button.textContent = "평가 실행";
+      }
+    });
+
+    refreshStatus();
+  </script>
+</body>
+</html>
