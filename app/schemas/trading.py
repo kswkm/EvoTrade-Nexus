@@ -23,6 +23,9 @@ class AccountSnapshot:
     emergency_stop: bool = False
     daily_loss_pct: float = 0.0
     current_positions: dict[str, float] = field(default_factory=dict)
+    current_quantities: dict[str, int] = field(default_factory=dict)
+    data_verified: bool = False
+    market_data_verified: bool = False
 
 
 @dataclass

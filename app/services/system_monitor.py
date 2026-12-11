@@ -4,6 +4,8 @@ import os
 from datetime import datetime, timezone
 
 from app.core.config import get_settings
+from app.db.session import SessionLocal
+from sqlalchemy import text
 from app.services.scheduler_service import scheduler_service
 
 
@@ -15,9 +17,15 @@ class SystemMonitor:
         settings = get_settings()
         uptime_seconds = int((datetime.now(timezone.utc) - self.started_at).total_seconds())
         build_sha = os.environ.get("GITHUB_SHA") or os.environ.get("BUILD_SHA") or "local"
+        try:
+            with SessionLocal() as session:
+                session.execute(text("SELECT 1"))
+            database_status = "ok"
+        except Exception:
+            database_status = "unavailable"
 
         return {
-            "status": "ready",
+            "status": "ready" if database_status == "ok" else "degraded",
             "app_name": settings.app_name,
             "environment": settings.app_env,
             "version": "0.2.0",
@@ -26,6 +34,7 @@ class SystemMonitor:
             "risk_engine": "enabled",
             "validation_required": True,
             "database_configured": bool(settings.database_url and settings.database_url.strip()),
+            "database": database_status,
             "alpaca_configured": bool(settings.alpaca_api_key and settings.alpaca_secret_key),
             "scheduler": scheduler_service.status(),
             "uptime_seconds": uptime_seconds,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from app.schemas.trading import AccountSnapshot, Signal
 from app.services.trade_executor import TradeExecutor
@@ -11,7 +12,7 @@ router = APIRouter(prefix="/api/v1")
 
 class SubmitOrderRequest(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=16)
-    direction: str = Field(default="buy")
+    direction: Literal["buy", "sell", "hold"] = Field(default="buy")
     quantity: int = Field(default=1, ge=1)
     price: float = Field(default=100.0, gt=0)
     cash: float = Field(default=100000.0, ge=0)
@@ -19,6 +20,7 @@ class SubmitOrderRequest(BaseModel):
     daily_loss_pct: float = 0.0
     emergency_stop: bool = False
     current_positions: dict[str, float] = {}
+    current_quantities: dict[str, int] = {}
 
 
 @router.post("/orders/validate")
@@ -35,6 +37,7 @@ def validate_order(payload: SubmitOrderRequest) -> dict[str, object]:
         daily_loss_pct=payload.daily_loss_pct,
         emergency_stop=payload.emergency_stop,
         current_positions=payload.current_positions,
+        current_quantities=payload.current_quantities,
     )
     decision = TradeExecutor().evaluate_signal(signal, payload.quantity, payload.price, account)
     return {
@@ -50,7 +53,7 @@ def submit_order(payload: SubmitOrderRequest) -> dict[str, object]:
         symbol=payload.symbol,
         direction=payload.direction,
         confidence=0.8,
-        rationale="Order accepted after risk validation",
+        rationale="Order validation only; this endpoint does not submit orders",
     )
     account = AccountSnapshot(
         cash=payload.cash,
@@ -58,11 +61,15 @@ def submit_order(payload: SubmitOrderRequest) -> dict[str, object]:
         daily_loss_pct=payload.daily_loss_pct,
         emergency_stop=payload.emergency_stop,
         current_positions=payload.current_positions,
+        current_quantities=payload.current_quantities,
     )
+    account.data_verified = True
+    account.market_data_verified = True
     decision = TradeExecutor().evaluate_signal(signal, payload.quantity, payload.price, account)
     return {
-        "accepted": decision.allowed,
-        "message": "Order submitted to paper trading system" if decision.allowed else "Order rejected by risk engine",
+        "status": "VALIDATION_PASSED" if decision.allowed else "RISK_REJECTED",
+        "allowed": decision.allowed,
+        "message": "Validation passed; no order was submitted" if decision.allowed else "Order rejected by risk validation; no order was submitted",
         "reasons": decision.reasons,
         "symbol": payload.symbol,
     }

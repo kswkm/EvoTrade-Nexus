@@ -1,110 +1,78 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from uuid import uuid4
+
 from app.db.models import ExperimentRecord, MarketBarRecord, StrategyVersionRecord, TradeRecordDB
 from app.db.session import SessionLocal
 
 
-def persist_market_bars(symbol: str, bars: list[dict], source: str = "alpaca") -> int:
-    session = SessionLocal()
+class PersistenceError(RuntimeError):
+    """A database write did not complete."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _persist(operation: str, create_record):
+    session = None
     try:
-        count = 0
-        for bar in bars:
-            session.merge(
-                MarketBarRecord(
-                    symbol=str(bar.get("symbol", symbol)),
-                    timestamp=str(bar.get("timestamp", "")),
-                    open=float(bar.get("open", 0.0)),
-                    high=float(bar.get("high", 0.0)),
-                    low=float(bar.get("low", 0.0)),
-                    close=float(bar.get("close", 0.0)),
-                    volume=int(bar.get("volume", 0)),
-                    source=source,
-                )
-            )
-            count += 1
+        session = SessionLocal()
+        record = create_record(session)
         session.commit()
-        return count
-    except Exception:
-        return 0
+        if record is not None:
+            session.refresh(record)
+        return record
+    except Exception as exc:
+        if session is not None:
+            session.rollback()
+        raise PersistenceError(f"Database {operation} failed: {exc}") from exc
     finally:
-        session.close()
+        if session is not None:
+            session.close()
+
+
+def persist_market_bars(symbol: str, bars: list[dict], source: str = "alpaca") -> int:
+    def write(session):
+        for bar in bars:
+            session.merge(MarketBarRecord(
+                symbol=str(bar["symbol"] if "symbol" in bar else symbol),
+                timestamp=str(bar["timestamp"]),
+                open=float(bar["open"]), high=float(bar["high"]), low=float(bar["low"]),
+                close=float(bar["close"]), volume=int(bar["volume"]), source=source,
+            ))
+        return None
+
+    _persist("market bar write", write)
+    return len(bars)
 
 
 def persist_strategy_version(strategy_name: str, version: str, summary: str, *, backtest_return: float = 0.0, walkforward_return: float = 0.0, approved: bool = False) -> dict:
-    session = SessionLocal()
-    try:
-        record = StrategyVersionRecord(
-            strategy_name=strategy_name,
-            version=version,
-            summary=summary,
-            status="approved" if approved else "candidate",
-            approved=approved,
-            backtest_return=backtest_return,
-            walkforward_return=walkforward_return,
-            created_at="2026-01-01T00:00:00Z",
-        )
-        session.add(record)
-        session.commit()
-        session.refresh(record)
-        return {
-            "id": record.id,
-            "strategy_name": record.strategy_name,
-            "version": record.version,
-            "status": record.status,
-            "approved": record.approved,
-        }
-    except Exception:
-        return {"id": None, "strategy_name": strategy_name, "version": version, "status": "candidate", "approved": approved}
-    finally:
-        session.close()
+    record = _persist("strategy version write", lambda session: _add(session, StrategyVersionRecord(
+        strategy_name=strategy_name, version=version, summary=summary,
+        status="approved" if approved else "candidate", approved=approved,
+        backtest_return=backtest_return, walkforward_return=walkforward_return, created_at=_now(),
+    )))
+    return {"id": record.id, "strategy_name": record.strategy_name, "version": record.version, "status": record.status, "approved": record.approved}
 
 
 def persist_trade_record(symbol: str, side: str, quantity: int, price: float, strategy_version: str, notes: str = "") -> dict:
-    session = SessionLocal()
-    try:
-        record = TradeRecordDB(
-            symbol=symbol,
-            side=side,
-            quantity=quantity,
-            price=price,
-            strategy_version=strategy_version,
-            notes=notes,
-            timestamp="2026-01-01T00:00:00Z",
-        )
-        session.add(record)
-        session.commit()
-        session.refresh(record)
-        return {
-            "id": record.id,
-            "symbol": record.symbol,
-            "side": record.side,
-            "quantity": record.quantity,
-            "price": record.price,
-            "strategy_version": record.strategy_version,
-        }
-    except Exception:
-        return {"id": None, "symbol": symbol, "side": side, "quantity": quantity, "price": price, "strategy_version": strategy_version}
-    finally:
-        session.close()
+    record = _persist("trade record write", lambda session: _add(session, TradeRecordDB(
+        symbol=symbol, side=side, quantity=quantity, price=price,
+        strategy_version=strategy_version, notes=notes, timestamp=_now(),
+    )))
+    return {"id": record.id, "symbol": record.symbol, "side": record.side, "quantity": record.quantity, "price": record.price, "strategy_version": record.strategy_version}
 
 
 def persist_experiment_result(strategy_name: str, hypothesis: str, baseline_return: float, candidate_return: float, winner: str, status: str) -> dict:
-    session = SessionLocal()
-    try:
-        record = ExperimentRecord(
-            experiment_id=f"exp-{abs(hash((strategy_name, hypothesis, baseline_return, candidate_return))) % 1000000}",
-            strategy_name=strategy_name,
-            hypothesis=hypothesis,
-            baseline_return=baseline_return,
-            candidate_return=candidate_return,
-            winner=winner,
-            status=status,
-        )
-        session.add(record)
-        session.commit()
-        session.refresh(record)
-        return {"experiment_id": record.experiment_id, "strategy_name": record.strategy_name, "winner": record.winner, "status": record.status}
-    except Exception:
-        return {"experiment_id": "demo", "strategy_name": strategy_name, "winner": winner, "status": status}
-    finally:
-        session.close()
+    record = _persist("experiment write", lambda session: _add(session, ExperimentRecord(
+        experiment_id=f"exp-{uuid4().hex}", strategy_name=strategy_name, hypothesis=hypothesis,
+        baseline_return=baseline_return, candidate_return=candidate_return, winner=winner, status=status,
+    )))
+    return {"experiment_id": record.experiment_id, "strategy_name": record.strategy_name, "winner": record.winner, "status": record.status}
+
+
+def _add(session, record):
+    session.add(record)
+    return record

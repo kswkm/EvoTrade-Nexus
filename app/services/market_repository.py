@@ -3,15 +3,13 @@ from __future__ import annotations
 from app.db.models import MarketBarRecord
 from app.db.session import SessionLocal
 from app.schemas.market import MarketBar
+from app.services.persistence import PersistenceError
 
 
 def save_market_bars(symbol: str, bars: list[MarketBar], source: str = "alpaca") -> int:
+    session = None
     try:
         session = SessionLocal()
-    except Exception:
-        return 0
-
-    try:
         count = 0
         for bar in bars:
             session.merge(
@@ -29,7 +27,10 @@ def save_market_bars(symbol: str, bars: list[MarketBar], source: str = "alpaca")
             count += 1
         session.commit()
         return count
-    except Exception:
-        return 0
+    except Exception as exc:
+        if session is not None:
+            session.rollback()
+        raise PersistenceError(f"Database market bar write failed: {exc}") from exc
     finally:
-        session.close()
+        if session is not None:
+            session.close()

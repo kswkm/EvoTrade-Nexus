@@ -1,11 +1,18 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
 
-from app.core.config import get_settings
+from app.core.config import ALPACA_PAPER_BASE_URL, get_settings
+
+
+class AlpacaClientError(RuntimeError):
+    """An Alpaca operation failed or could not be trusted."""
+
+
+class AlpacaSubmissionUnknown(AlpacaClientError):
+    """The order request may have reached Alpaca, but its response was lost."""
 
 
 class AlpacaClient:
@@ -14,91 +21,53 @@ class AlpacaClient:
         self.api_key = settings.alpaca_api_key
         self.secret_key = settings.alpaca_secret_key
         self.base_url = settings.alpaca_base_url.rstrip("/")
+        self.mode = settings.alpaca_mode
+        if self.mode != "paper" or self.base_url != ALPACA_PAPER_BASE_URL:
+            raise ValueError("Alpaca client is restricted to Paper Trading")
 
-    def _demo_bars(self, symbol: str, limit: int) -> list[dict[str, Any]]:
-        now = datetime.now(timezone.utc)
-        bars: list[dict[str, Any]] = []
-        base = 100.0
-        for i in range(limit):
-            timestamp = (now - timedelta(days=limit - i)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            drift = (i % 5) * 0.75
-            open_price = base + drift
-            close_price = open_price + (0.8 if i % 2 == 0 else -0.7)
-            high = max(open_price, close_price) + 1.2
-            low = min(open_price, close_price) - 1.2
-            bars.append(
-                {
-                    "symbol": symbol,
-                    "timestamp": timestamp,
-                    "open": round(open_price, 2),
-                    "high": round(high, 2),
-                    "low": round(low, 2),
-                    "close": round(close_price, 2),
-                    "volume": 1200 + i * 25,
-                }
-            )
-        return bars
+    def _require_credentials(self) -> None:
+        if not self.api_key or not self.secret_key:
+            raise AlpacaClientError("Alpaca Paper Trading credentials are not configured")
 
     def _headers(self) -> dict[str, str]:
+        self._require_credentials()
         return {
             "APCA-API-KEY-ID": self.api_key,
             "APCA-API-SECRET-KEY": self.secret_key,
             "Content-Type": "application/json",
         }
 
-    def get_account(self) -> dict[str, Any]:
-        if not self.api_key or not self.secret_key:
-            return {
-                "account_blocked": False,
-                "status": "paper",
-                "cash": "100000.00",
-                "equity": "100000.00",
-                "trading_blocked": False,
-            }
+    @staticmethod
+    def _request_error(operation: str, exc: Exception) -> AlpacaClientError:
+        return AlpacaClientError(f"Alpaca {operation} failed: {exc}")
 
+    def get_account(self) -> dict[str, Any]:
         try:
-            response = httpx.get(
-                f"{self.base_url}/v2/account",
-                headers=self._headers(),
-                timeout=15,
-            )
+            response = httpx.get(f"{self.base_url}/v2/account", headers=self._headers(), timeout=15)
             response.raise_for_status()
-            return response.json()
-        except Exception:
-            return {
-                "account_blocked": False,
-                "status": "paper",
-                "cash": "100000.00",
-                "equity": "100000.00",
-                "trading_blocked": False,
-            }
+            data = response.json()
+            if not isinstance(data, dict) or "cash" not in data or "equity" not in data:
+                raise AlpacaClientError("Alpaca account response is missing cash or equity")
+            return data
+        except AlpacaClientError:
+            raise
+        except Exception as exc:
+            raise self._request_error("account request", exc) from exc
 
     def get_positions(self) -> list[dict[str, Any]]:
-        if not self.api_key or not self.secret_key:
-            return []
-
         try:
-            response = httpx.get(
-                f"{self.base_url}/v2/positions",
-                headers=self._headers(),
-                timeout=15,
-            )
+            response = httpx.get(f"{self.base_url}/v2/positions", headers=self._headers(), timeout=15)
             response.raise_for_status()
-            return response.json()
-        except Exception:
-            return []
+            data = response.json()
+            if not isinstance(data, list):
+                raise AlpacaClientError("Alpaca positions response has an invalid format")
+            return data
+        except AlpacaClientError:
+            raise
+        except Exception as exc:
+            raise self._request_error("positions request", exc) from exc
 
     def submit_order(self, symbol: str, side: str, qty: int, order_type: str = "market", time_in_force: str = "day") -> dict[str, Any]:
-        if not self.api_key or not self.secret_key:
-            return {
-                "symbol": symbol,
-                "side": side,
-                "qty": qty,
-                "status": "demo",
-                "order_type": order_type,
-                "time_in_force": time_in_force,
-            }
-
         payload = {
             "symbol": symbol,
             "side": side,
@@ -109,39 +78,44 @@ class AlpacaClient:
         }
         try:
             response = httpx.post(
-                f"{self.base_url}/v2/orders",
-                json=payload,
-                headers=self._headers(),
-                timeout=20,
+                f"{self.base_url}/v2/orders", json=payload, headers=self._headers(), timeout=20
             )
             response.raise_for_status()
-            return response.json()
-        except Exception:
-            return {
-                "symbol": symbol,
-                "side": side,
-                "qty": qty,
-                "status": "simulated",
-                "order_type": order_type,
-                "time_in_force": time_in_force,
-            }
+            data = response.json()
+            if not isinstance(data, dict) or not data.get("id") or not data.get("status"):
+                raise AlpacaClientError("Alpaca order response is missing its id or status")
+            return data
+        except AlpacaClientError:
+            raise
+        except (
+            httpx.ReadTimeout,
+            httpx.ReadError,
+            httpx.WriteTimeout,
+            httpx.WriteError,
+            httpx.RemoteProtocolError,
+        ) as exc:
+            raise AlpacaSubmissionUnknown(
+                "Alpaca order response was lost; submission outcome is unknown and reconciliation is required"
+            ) from exc
+        except Exception as exc:
+            raise self._request_error("order submission", exc) from exc
 
     def get_market_data(self, symbol: str, limit: int = 30, timeframe: str = "1Day") -> list[dict[str, Any]]:
-        if not self.api_key or not self.secret_key:
-            return self._demo_bars(symbol, limit)
-
         try:
+            self._require_credentials()
             from alpaca.data.historical import StockHistoricalDataClient
-        except ImportError:
-            return self._demo_bars(symbol, limit)
 
-        try:
-            client = StockHistoricalDataClient(self.api_key, self.secret_key, base_url=self.base_url)
-            params = {"symbol_or_symbols": symbol, "limit": limit, "timeframe": timeframe}
-            response = client.get_stock_bars(**params)
+            client = StockHistoricalDataClient(self.api_key, self.secret_key)
+            response = client.get_stock_bars(
+                symbol_or_symbols=symbol,
+                limit=limit,
+                timeframe=timeframe,
+            )
             if not response or symbol not in response:
-                return self._demo_bars(symbol, limit)
+                raise AlpacaClientError(f"Alpaca returned no market bars for {symbol}")
             bars = response[symbol]
+            if not bars:
+                raise AlpacaClientError(f"Alpaca returned no market bars for {symbol}")
             return [
                 {
                     "symbol": symbol,
@@ -154,36 +128,37 @@ class AlpacaClient:
                 }
                 for bar in bars
             ]
-        except Exception:
-            return self._demo_bars(symbol, limit)
+        except AlpacaClientError:
+            raise
+        except Exception as exc:
+            raise self._request_error("market data request", exc) from exc
 
     def get_market_data_via_rest(self, symbol: str, limit: int = 30, timeframe: str = "1Day") -> list[dict[str, Any]]:
-        if not self.api_key or not self.secret_key:
-            return self._demo_bars(symbol, limit)
-
-        url = f"{self.base_url}/v2/stocks/{symbol}/bars"
-        params = {"limit": limit, "timeframe": timeframe, "adjustment": "raw"}
         try:
             response = httpx.get(
-                url,
-                params=params,
+                f"{self.base_url}/v2/stocks/{symbol}/bars",
+                params={"limit": limit, "timeframe": timeframe, "adjustment": "raw"},
                 headers=self._headers(),
                 timeout=15,
             )
             response.raise_for_status()
             payload = response.json()
-            items = payload.get("bars", [])
+            items = payload.get("bars") if isinstance(payload, dict) else None
+            if not isinstance(items, list) or not items:
+                raise AlpacaClientError(f"Alpaca returned no market bars for {symbol}")
             return [
                 {
                     "symbol": symbol,
-                    "timestamp": item.get("t", ""),
-                    "open": float(item.get("o", 0.0)),
-                    "high": float(item.get("h", 0.0)),
-                    "low": float(item.get("l", 0.0)),
-                    "close": float(item.get("c", 0.0)),
-                    "volume": int(item.get("v", 0)),
+                    "timestamp": item["t"],
+                    "open": float(item["o"]),
+                    "high": float(item["h"]),
+                    "low": float(item["l"]),
+                    "close": float(item["c"]),
+                    "volume": int(item["v"]),
                 }
                 for item in items
             ]
-        except Exception:
-            return self._demo_bars(symbol, limit)
+        except AlpacaClientError:
+            raise
+        except Exception as exc:
+            raise self._request_error("market data request", exc) from exc

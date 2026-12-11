@@ -1,4 +1,5 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
+from sqlalchemy import text
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
@@ -7,18 +8,27 @@ router = APIRouter()
 
 
 @router.get("/health")
-def health_check() -> dict[str, object]:
+def liveness_check() -> dict[str, str]:
+    """Confirm the application process can serve requests."""
+    return {"status": "alive", "service": "evotrade-ai"}
+
+
+@router.get("/ready")
+def readiness_check(response: Response) -> dict[str, object]:
+    """Confirm dependencies required to serve normal requests are available."""
     settings = get_settings()
-    db_status = "unknown"
     try:
         with SessionLocal() as session:
-            session.execute("SELECT 1")
+            session.execute(text("SELECT 1"))
         db_status = "ok"
     except Exception:
         db_status = "unavailable"
 
+    if db_status != "ok":
+        response.status_code = 503
+
     return {
-        "status": "ok" if db_status in {"ok", "unknown"} else "degraded",
+        "status": "ready" if db_status == "ok" else "not_ready",
         "service": "evotrade-ai",
         "environment": settings.app_env,
         "database": db_status,

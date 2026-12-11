@@ -5,6 +5,8 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+ALPACA_PAPER_BASE_URL = "https://paper-api.alpaca.markets"
+
 
 class Settings(BaseSettings):
     app_name: str = "EvoTradeAI"
@@ -19,7 +21,8 @@ class Settings(BaseSettings):
     postgres_password: str = "postgres"
     alpaca_api_key: str = ""
     alpaca_secret_key: str = ""
-    alpaca_base_url: str = "https://paper-api.alpaca.markets"
+    alpaca_mode: Literal["paper"] = "paper"
+    alpaca_base_url: str = ALPACA_PAPER_BASE_URL
     risk_max_position_value: float = 100000.0
     risk_max_daily_loss_pct: float = 0.05
     risk_max_order_value_pct: float = 0.20
@@ -39,6 +42,14 @@ class Settings(BaseSettings):
                 return json.loads(value)
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
+
+    @field_validator("alpaca_base_url")
+    @classmethod
+    def enforce_paper_url(cls, value: str) -> str:
+        normalized = value.rstrip("/")
+        if normalized != ALPACA_PAPER_BASE_URL:
+            raise ValueError("Only the Alpaca Paper Trading API URL is allowed")
+        return normalized
 
 
 @lru_cache

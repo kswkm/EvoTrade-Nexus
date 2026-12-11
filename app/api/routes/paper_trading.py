@@ -1,15 +1,17 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from typing import Literal
 
 from app.schemas.trading import Signal
 from app.services.paper_trading import PaperTradingService
+from app.services.alpaca_client import AlpacaClientError
 
 router = APIRouter(prefix="/api/v1")
 
 
 class PaperOrderRequest(BaseModel):
     symbol: str = Field(..., min_length=1, max_length=16)
-    direction: str = Field(default="buy")
+    direction: Literal["buy", "sell", "hold"] = Field(default="buy")
     quantity: int = Field(default=1, ge=1)
     price: float = Field(default=100.0, gt=0)
     strategy_version: str = Field(default="v1")
@@ -18,7 +20,10 @@ class PaperOrderRequest(BaseModel):
 @router.get("/paper/account")
 def get_paper_account() -> dict[str, object]:
     service = PaperTradingService()
-    account = service.get_account_snapshot()
+    try:
+        account = service.get_account_snapshot()
+    except AlpacaClientError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {
         "cash": account.cash,
         "equity": account.equity,

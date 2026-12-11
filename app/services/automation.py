@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from app.services.alpaca_client import AlpacaClient
 from app.services.backtester import Backtester
 from app.services.experiment_manager import ExperimentManager
@@ -14,8 +16,14 @@ class AutomationService:
         self.client = AlpacaClient()
 
     def run_cycle(self, symbol: str, closes: list[float] | None = None, strategy_name: str = "moving_average_crossover") -> dict:
+        data_source = "provided_test_or_manual_input"
+        collected_at = None
+        raw_bars = None
         if closes is None:
             raw = self.client.get_market_data(symbol, limit=30)
+            raw_bars = raw
+            data_source = "alpaca_paper"
+            collected_at = datetime.now(timezone.utc).isoformat()
             normalized = MarketDataService.normalize_bars(raw)
             closes = [bar.close for bar in normalized]
 
@@ -27,15 +35,8 @@ class AutomationService:
         gate = StrategyGate()
         approval = gate.evaluate(strategy_name, symbol, closes, train_window=5, test_window=3)
 
-        persist_market_bars(symbol, [{
-            "symbol": symbol,
-            "timestamp": f"2026-01-01T00:00:{idx:02d}Z",
-            "open": price,
-            "high": price + 1.0,
-            "low": price - 1.0,
-            "close": price,
-            "volume": 1000 + idx,
-        } for idx, price in enumerate(closes)], source="automation")
+        if raw_bars is not None:
+            persist_market_bars(symbol, raw_bars, source="alpaca_paper")
 
         persist_strategy_version(
             strategy_name,
@@ -74,4 +75,6 @@ class AutomationService:
             "walkforward_average_return": round(walkforward.average_test_return, 6),
             "reasons": approval.reasons,
             "trade_count": backtest.trade_count,
+            "data_source": data_source,
+            "collected_at": collected_at,
         }
