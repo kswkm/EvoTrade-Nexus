@@ -29,7 +29,7 @@ def postgres_repo(monkeypatch):
     engine = create_engine(database_url)
     with engine.connect() as connection:
         revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one_or_none()
-    if revision != "0002_assets_market_revisions":
+    if revision != "0003_price_features":
         engine.dispose()
         pytest.fail("PostgreSQL test database must be migrated with alembic upgrade head before repository tests")
     TestSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, expire_on_commit=False)

@@ -8,6 +8,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
+    Numeric,
     String,
     Text,
     text,
@@ -209,3 +211,82 @@ class ExperimentRecord(Base):
     candidate_return: Mapped[float] = mapped_column(Float, default=0.0)
     winner: Mapped[str] = mapped_column(String(32), default="baseline")
     status: Mapped[str] = mapped_column(String(32), default="rejected")
+
+
+class FeatureDefinitionRecord(Base):
+    __tablename__ = "feature_definitions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    feature_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    formula: Mapped[str] = mapped_column(Text, nullable=False)
+    lookback: Mapped[dict] = mapped_column(JSON, nullable=False)
+    unit: Mapped[str] = mapped_column(String(32), nullable=False)
+    annualization_factor: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("version > 0", name="ck_feature_definitions_version_positive"),
+        CheckConstraint("annualization_factor IS NULL OR annualization_factor > 0", name="ck_feature_definitions_annualization_positive"),
+        Index("uq_feature_definitions_key_version", "feature_key", "version", unique=True),
+    )
+
+
+class FeatureRunRecord(Base):
+    __tablename__ = "feature_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    asset_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    data_cutoff_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    timeframe: Mapped[str] = mapped_column(String(16), nullable=False)
+    feed: Mapped[str] = mapped_column(String(32), nullable=False)
+    adjustment_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    code_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    calendar_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    started_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('SUCCEEDED', 'PARTIAL', 'FAILED')", name="ck_feature_runs_status"),
+        CheckConstraint("completed_at >= started_at", name="ck_feature_runs_time_order"),
+        Index("ix_feature_runs_asset_cutoff", "asset_id", "data_cutoff_at"),
+    )
+
+
+class AssetFeatureRecord(Base):
+    __tablename__ = "asset_features"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    feature_run_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("feature_runs.id", ondelete="RESTRICT"), nullable=False)
+    feature_definition_id: Mapped[int] = mapped_column(Integer, ForeignKey("feature_definitions.id", ondelete="RESTRICT"), nullable=False)
+    value: Mapped[object | None] = mapped_column(Numeric(24, 12), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    quality: Mapped[str] = mapped_column(String(24), nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    observation_start_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    observation_end_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    data_cutoff_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    calculated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('CALCULATED', 'INSUFFICIENT_DATA', 'INVALID_DATA', 'DATA_GAP', 'FAILED')", name="ck_asset_features_status"),
+        CheckConstraint("quality IN ('VALID', 'DEGRADED', 'INVALID', 'UNAVAILABLE')", name="ck_asset_features_quality"),
+        CheckConstraint("(status = 'CALCULATED' AND value IS NOT NULL AND quality = 'VALID' AND reason IS NULL) OR (status <> 'CALCULATED' AND value IS NULL)", name="ck_asset_features_value_matches_status"),
+        Index("uq_asset_features_run_definition", "feature_run_id", "feature_definition_id", unique=True),
+        Index("ix_asset_features_definition_cutoff", "feature_definition_id", "data_cutoff_at"),
+    )
+
+
+class FeatureRunInputRecord(Base):
+    __tablename__ = "feature_run_inputs"
+
+    feature_run_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("feature_runs.id", ondelete="RESTRICT"), primary_key=True)
+    market_bar_id: Mapped[int] = mapped_column(Integer, ForeignKey("market_bars.id", ondelete="RESTRICT"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="ck_feature_run_inputs_revision_positive"),
+        Index("ix_feature_run_inputs_market_bar", "market_bar_id"),
+    )
