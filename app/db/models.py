@@ -3,9 +3,11 @@ import uuid
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     JSON,
@@ -15,6 +17,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Uuid
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -289,4 +292,169 @@ class FeatureRunInputRecord(Base):
     __table_args__ = (
         CheckConstraint("revision > 0", name="ck_feature_run_inputs_revision_positive"),
         Index("ix_feature_run_inputs_market_bar", "market_bar_id"),
+    )
+
+
+class FundamentalEntityRecord(Base):
+    __tablename__ = "fundamental_entities"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    legal_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("provider = lower(provider)", name="ck_fundamental_entities_provider_lowercase"),
+        CheckConstraint("length(trim(provider)) > 0", name="ck_fundamental_entities_provider_nonempty"),
+        CheckConstraint("length(trim(provider_entity_id)) > 0", name="ck_fundamental_entities_provider_id_nonempty"),
+        CheckConstraint("entity_type IN ('ISSUER', 'COMPANY', 'FUND', 'OTHER')", name="ck_fundamental_entities_type"),
+        CheckConstraint("provider <> 'sec_edgar' OR provider_entity_id ~ '^[0-9]{10}$'", name="ck_fundamental_entities_sec_cik_format"),
+        Index("uq_fundamental_entities_provider_id", "provider", "provider_entity_id", unique=True),
+    )
+
+
+class FundamentalEntityAssetRecord(Base):
+    __tablename__ = "fundamental_entity_assets"
+
+    fundamental_entity_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_entities.id", ondelete="RESTRICT"), primary_key=True)
+    asset_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("assets.id", ondelete="RESTRICT"), primary_key=True)
+    valid_from: Mapped[object] = mapped_column(DateTime(timezone=True), primary_key=True)
+    valid_to: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recorded_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    mapping_source: Mapped[str] = mapped_column(String(128), nullable=False)
+    mapping_quality: Mapped[str] = mapped_column(String(24), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("valid_to IS NULL OR valid_to > valid_from", name="ck_fundamental_entity_assets_valid_range"),
+        CheckConstraint("length(trim(mapping_source)) > 0", name="ck_fundamental_entity_assets_source_nonempty"),
+        CheckConstraint("mapping_quality IN ('VERIFIED', 'REVIEWED')", name="ck_fundamental_entity_assets_quality"),
+        Index("ix_fundamental_entity_assets_asset_period", "asset_id", "valid_from", "valid_to"),
+    )
+
+
+class FundamentalCollectionRunRecord(Base):
+    __tablename__ = "fundamental_collection_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    started_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    scope: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    collector_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("provider = lower(provider)", name="ck_fundamental_collection_runs_provider_lowercase"),
+        CheckConstraint("length(trim(provider)) > 0", name="ck_fundamental_collection_runs_provider_nonempty"),
+        CheckConstraint("completed_at >= started_at", name="ck_fundamental_collection_runs_time_order"),
+        CheckConstraint("status IN ('SUCCEEDED', 'PARTIAL', 'FAILED')", name="ck_fundamental_collection_runs_status"),
+        CheckConstraint("length(trim(collector_version)) > 0", name="ck_fundamental_collection_runs_version_nonempty"),
+        CheckConstraint("payload_hash IS NULL OR payload_hash ~ '^[0-9a-fA-F]{64}$'", name="ck_fundamental_collection_runs_hash"),
+        Index("ix_fundamental_collection_runs_provider_started", "provider", "started_at"),
+    )
+
+
+class FundamentalCollectionRunItemRecord(Base):
+    __tablename__ = "fundamental_collection_run_items"
+
+    collection_run_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_collection_runs.id", ondelete="RESTRICT"), primary_key=True)
+    fundamental_entity_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_entities.id", ondelete="RESTRICT"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    observation_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempted_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("status IN ('SUCCEEDED', 'FAILED', 'SKIPPED')", name="ck_fundamental_collection_run_items_status"),
+        CheckConstraint("observation_count >= 0", name="ck_fundamental_collection_run_items_count"),
+        Index("ix_fundamental_collection_run_items_entity", "fundamental_entity_id"),
+    )
+
+
+class FundamentalObservationRecord(Base):
+    __tablename__ = "fundamental_observations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    fundamental_entity_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_entities.id", ondelete="RESTRICT"), nullable=False)
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("assets.id", ondelete="RESTRICT"), nullable=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    provider_dataset: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider_record_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    metric: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_metric: Mapped[str] = mapped_column(String(256), nullable=False)
+    taxonomy: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    xbrl_concept: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    context_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    value_numeric: Mapped[object | None] = mapped_column(Numeric(38, 12), nullable=True)
+    value_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unit: Mapped[str] = mapped_column(String(64), nullable=False)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    fiscal_period_start: Mapped[object | None] = mapped_column(Date, nullable=True)
+    fiscal_period_end: Mapped[object | None] = mapped_column(Date, nullable=True)
+    period_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    form_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    accession_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    filed_at: Mapped[object | None] = mapped_column(Date, nullable=True)
+    accepted_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    published_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    available_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    pit_usable_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pit_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    pit_policy_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    timestamp_precision: Mapped[str] = mapped_column(String(16), nullable=False)
+    availability_basis: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    supersedes_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("fundamental_observations.id", ondelete="RESTRICT"), nullable=True)
+    source_payload_uri: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    normalization_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    quality: Mapped[str] = mapped_column(String(24), nullable=False)
+    quality_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    collection_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_collection_runs.id", ondelete="RESTRICT"), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("provider = lower(provider)", name="ck_fundamental_observations_provider_lowercase"),
+        CheckConstraint("source_type IN ('COMPANY_FACTS', 'FILING_XBRL', 'SHARADAR')", name="ck_fundamental_observations_source_type"),
+        CheckConstraint("(source_type IN ('COMPANY_FACTS', 'FILING_XBRL') AND provider = 'sec_edgar') OR (source_type = 'SHARADAR' AND provider IN ('sharadar', 'nasdaq_data_link'))", name="ck_fundamental_observations_source_provider"),
+        CheckConstraint("period_type IN ('INSTANT', 'DURATION', 'UNKNOWN')", name="ck_fundamental_observations_period_type"),
+        CheckConstraint("(value_numeric IS NOT NULL) <> (value_text IS NOT NULL)", name="ck_fundamental_observations_one_value_type"),
+        CheckConstraint("value_numeric IS NULL OR value_numeric::text NOT IN ('NaN', 'Infinity', '-Infinity')", name="ck_fundamental_observations_numeric_finite"),
+        CheckConstraint("fiscal_period_start IS NULL OR fiscal_period_end IS NULL OR fiscal_period_start <= fiscal_period_end", name="ck_fundamental_observations_period_order"),
+        CheckConstraint("period_type <> 'INSTANT' OR (fiscal_period_start IS NULL AND fiscal_period_end IS NOT NULL)", name="ck_fundamental_observations_instant_period"),
+        CheckConstraint("period_type <> 'DURATION' OR (fiscal_period_start IS NOT NULL AND fiscal_period_end IS NOT NULL)", name="ck_fundamental_observations_duration_period"),
+        CheckConstraint("revision > 0", name="ck_fundamental_observations_revision_positive"),
+        CheckConstraint("supersedes_id IS NULL OR supersedes_id <> id", name="ck_fundamental_observations_not_self_superseding"),
+        CheckConstraint("currency IS NULL OR length(currency) = 3", name="ck_fundamental_observations_currency_length"),
+        CheckConstraint("pit_mode IN ('HISTORICAL', 'OBSERVED')", name="ck_fundamental_observations_pit_mode"),
+        CheckConstraint("timestamp_precision IN ('UNKNOWN', 'DATE', 'SECOND')", name="ck_fundamental_observations_timestamp_precision"),
+        CheckConstraint("pit_usable_at IS NULL OR (pit_mode = 'HISTORICAL' AND pit_policy_version IS NOT NULL AND availability_basis IS NOT NULL)", name="ck_fundamental_observations_pit_policy_required"),
+        CheckConstraint("pit_mode <> 'OBSERVED' OR pit_usable_at IS NULL", name="ck_fundamental_observations_observed_no_historical_time"),
+        CheckConstraint("payload_hash IS NULL OR payload_hash ~ '^[0-9a-fA-F]{64}$'", name="ck_fundamental_observations_payload_hash"),
+        CheckConstraint("quality IN ('VALID', 'DEGRADED', 'AMBIGUOUS', 'INVALID', 'UNAVAILABLE', 'PENDING_REVIEW')", name="ck_fundamental_observations_quality"),
+        ForeignKeyConstraint(["collection_run_id", "fundamental_entity_id"], ["fundamental_collection_run_items.collection_run_id", "fundamental_collection_run_items.fundamental_entity_id"], name="fk_fundamental_observations_collection_item", ondelete="RESTRICT"),
+        Index("uq_fundamental_observations_provider_record_revision", "provider", "provider_dataset", "provider_record_id", "revision", unique=True),
+        Index("uq_fundamental_observations_supersedes", "supersedes_id", unique=True, postgresql_where=text("supersedes_id IS NOT NULL")),
+        Index("ix_fundamental_observations_entity_metric_period", "fundamental_entity_id", "metric", "fiscal_period_end"),
+        Index("ix_fundamental_observations_asset_available", "asset_id", "available_at"),
+        Index("ix_fundamental_observations_historical_pit", "fundamental_entity_id", "pit_usable_at"),
+    )
+
+
+class FeatureRunFundamentalInputRecord(Base):
+    __tablename__ = "feature_run_fundamental_inputs"
+
+    feature_run_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("feature_runs.id", ondelete="RESTRICT"), primary_key=True)
+    fundamental_observation_id: Mapped[int] = mapped_column(Integer, ForeignKey("fundamental_observations.id", ondelete="RESTRICT"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("revision > 0", name="ck_feature_run_fundamental_inputs_revision_positive"),
+        Index("ix_feature_run_fundamental_inputs_observation", "fundamental_observation_id"),
     )
