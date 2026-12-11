@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -53,6 +54,26 @@ class AlpacaClient:
             raise
         except Exception as exc:
             raise self._request_error("account request", exc) from exc
+
+    def get_asset(self, symbol: str) -> dict[str, Any]:
+        """Read Alpaca's Paper-environment asset catalog for stable identity."""
+        try:
+            response = httpx.get(
+                f"{self.base_url}/v2/assets/{quote(symbol.strip().upper(), safe='')}",
+                headers=self._headers(),
+                timeout=15,
+            )
+            response.raise_for_status()
+            data = response.json()
+            if not isinstance(data, dict) or not data.get("id") or not data.get("symbol"):
+                raise AlpacaClientError("Alpaca asset response is missing its provider ID or symbol")
+            if str(data["symbol"]).upper() != symbol.strip().upper():
+                raise AlpacaClientError("Alpaca asset response symbol does not match the request")
+            return data
+        except AlpacaClientError:
+            raise
+        except Exception as exc:
+            raise self._request_error("asset lookup", exc) from exc
 
     def get_positions(self) -> list[dict[str, Any]]:
         try:

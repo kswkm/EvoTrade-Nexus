@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -22,23 +21,15 @@ from app.api.routes.trade_history import router as trade_history_router
 from app.api.routes.validation import router as validation_router
 from app.core.config import get_settings
 from app.core.logging_config import configure_logging
-from app.db.init_db import init_db
 
 settings = get_settings()
 configure_logging(settings.log_level)
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    init_db()
-    yield
 
 
 app = FastAPI(
     title="EvoTrade AI",
     version="0.2.0",
     description="Self-improving multi-agent AI trading system for paper trading.",
-    lifespan=lifespan,
 )
 
 app.add_middleware(

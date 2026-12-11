@@ -12,6 +12,7 @@ jobs:
     env:
       APP_ENV: testing
       DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/evotrade
+      EVOTRADE_TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/evotrade
     services:
       postgres:
         image: postgres:16
@@ -44,6 +45,9 @@ jobs:
       - name: Prepare environment
         run: |
           cp .env.example .env
+
+      - name: Apply database migrations
+        run: python -m alembic upgrade head
 
       - name: Run tests
         run: python -m pytest -q

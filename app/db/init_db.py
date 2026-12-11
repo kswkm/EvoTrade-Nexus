@@ -1,10 +1,8 @@
-from app.db.base import Base
-from app.db.session import engine
+"""Legacy guard for callers of the former create_all() initializer."""
 
 
 def init_db() -> None:
-    try:
-        Base.metadata.create_all(bind=engine)
-    except Exception:
-        # DB may not be running in local development or CI; fail-safe so app still starts.
-        return
+    raise RuntimeError(
+        "Automatic schema creation is disabled. Apply database revisions with "
+        "'python -m alembic upgrade head'."
+    )

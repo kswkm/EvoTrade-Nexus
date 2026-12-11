@@ -1,0 +1,26 @@
+import pytest
+
+from app.db.base import Base
+from app.db.init_db import init_db
+import app.db.models  # noqa: F401 — import registers all mappings
+
+
+def test_all_current_models_are_registered_in_shared_metadata():
+    assert set(Base.metadata.tables) == {
+        "accounts",
+        "asset_identifiers",
+        "asset_ticker_history",
+        "assets",
+        "experiments",
+        "market_bars",
+        "orders",
+        "positions",
+        "strategy_decisions",
+        "strategy_versions",
+        "trade_records",
+    }
+
+
+def test_legacy_initializer_cannot_create_schema():
+    with pytest.raises(RuntimeError, match="schema creation is disabled"):
+        init_db()

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
+from uuid import UUID
 from uuid import uuid4
 
-from app.db.models import ExperimentRecord, MarketBarRecord, StrategyVersionRecord, TradeRecordDB
+from app.db.models import ExperimentRecord, StrategyVersionRecord, TradeRecordDB
 from app.db.session import SessionLocal
+from app.schemas.market import MarketBar
 
 
 class PersistenceError(RuntimeError):
@@ -33,19 +36,42 @@ def _persist(operation: str, create_record):
             session.close()
 
 
-def persist_market_bars(symbol: str, bars: list[dict], source: str = "alpaca") -> int:
-    def write(session):
-        for bar in bars:
-            session.merge(MarketBarRecord(
-                symbol=str(bar["symbol"] if "symbol" in bar else symbol),
-                timestamp=str(bar["timestamp"]),
-                open=float(bar["open"]), high=float(bar["high"]), low=float(bar["low"]),
-                close=float(bar["close"]), volume=int(bar["volume"]), source=source,
-            ))
-        return None
+def persist_market_bars(
+    symbol: str,
+    bars: list[dict[str, Any]],
+    source: str = "alpaca_paper",
+    *,
+    asset_id: UUID | None = None,
+    timeframe: str | None = None,
+    feed: str = "alpaca_default",
+    adjustment_type: str = "alpaca_default",
+    provider: str = "alpaca",
+) -> int:
+    if asset_id is None or not timeframe:
+        raise PersistenceError("Asset-linked market storage requires asset_id and timeframe")
+    from app.services.market_repository import save_market_bars
 
-    _persist("market bar write", write)
-    return len(bars)
+    normalized = [
+        MarketBar(
+            symbol=str(bar.get("symbol", symbol)),
+            timestamp=str(bar["timestamp"]),
+            open=float(bar["open"]),
+            high=float(bar["high"]),
+            low=float(bar["low"]),
+            close=float(bar["close"]),
+            volume=int(bar["volume"]),
+        )
+        for bar in bars
+    ]
+    return save_market_bars(
+        asset_id=asset_id,
+        bars=normalized,
+        timeframe=timeframe,
+        feed=feed,
+        adjustment_type=adjustment_type,
+        provider=provider,
+        source=source,
+    )
 
 
 def persist_strategy_version(strategy_name: str, version: str, summary: str, *, backtest_return: float = 0.0, walkforward_return: float = 0.0, approved: bool = False) -> dict:

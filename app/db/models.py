@@ -1,4 +1,18 @@
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text
+import uuid
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    text,
+)
+from sqlalchemy import Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -16,6 +30,98 @@ class MarketBarRecord(Base):
     close: Mapped[float] = mapped_column(Float, default=0.0)
     volume: Mapped[int] = mapped_column(Integer, default=0)
     source: Mapped[str] = mapped_column(String(32), default="alpaca")
+    asset_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("assets.id", ondelete="RESTRICT"), nullable=True)
+    timeframe: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    bar_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    feed: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    adjustment_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    supersedes_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("market_bars.id", ondelete="RESTRICT"), nullable=True)
+    available_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    collected_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("revision IS NULL OR revision > 0", name="ck_market_bars_revision_positive"),
+        CheckConstraint(
+            "asset_id IS NULL OR (timeframe IS NOT NULL AND bar_at IS NOT NULL AND feed IS NOT NULL "
+            "AND adjustment_type IS NOT NULL AND revision IS NOT NULL AND available_at IS NOT NULL "
+            "AND collected_at IS NOT NULL)",
+            name="ck_market_bars_pit_metadata_complete",
+        ),
+        Index(
+            "uq_market_bars_revision_key",
+            "asset_id", "timeframe", "feed", "adjustment_type", "bar_at", "revision",
+            unique=True,
+            postgresql_where=text(
+                "asset_id IS NOT NULL AND timeframe IS NOT NULL AND feed IS NOT NULL "
+                "AND adjustment_type IS NOT NULL AND bar_at IS NOT NULL AND revision IS NOT NULL"
+            ),
+        ),
+        Index(
+            "uq_market_bars_supersedes",
+            "supersedes_id",
+            unique=True,
+            postgresql_where=text("supersedes_id IS NOT NULL"),
+        ),
+        Index("ix_market_bars_pit", "asset_id", "timeframe", "feed", "adjustment_type", "bar_at", "available_at"),
+    )
+
+
+class AssetRecord(Base):
+    __tablename__ = "assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    asset_type: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    exchange: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    first_seen_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("asset_type IS NULL OR asset_type IN ('STOCK', 'ETF', 'REIT')", name="ck_assets_asset_type"),
+        CheckConstraint("currency IS NULL OR length(currency) = 3", name="ck_assets_currency_length"),
+    )
+
+
+class AssetIdentifierRecord(Base):
+    __tablename__ = "asset_identifiers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("assets.id", ondelete="RESTRICT"), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_asset_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    recorded_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    __table_args__ = (
+        Index("uq_asset_identifiers_provider_id", "provider", "provider_asset_id", unique=True),
+        Index("ix_asset_identifiers_asset", "asset_id"),
+    )
+
+
+class AssetTickerHistoryRecord(Base):
+    __tablename__ = "asset_ticker_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    asset_identifier_id: Mapped[int] = mapped_column(Integer, ForeignKey("asset_identifiers.id", ondelete="RESTRICT"), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    exchange: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    valid_from: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_to: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recorded_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("valid_to IS NULL OR valid_to > valid_from", name="ck_asset_ticker_history_valid_range"),
+        Index(
+            "uq_asset_ticker_history_current_symbol",
+            "provider", "exchange", "symbol", unique=True,
+            postgresql_where=text("valid_to IS NULL"),
+        ),
+        Index("ix_asset_ticker_history_identity_period", "asset_identifier_id", "valid_from", "valid_to"),
+    )
 
 
 class AccountRecord(Base):
