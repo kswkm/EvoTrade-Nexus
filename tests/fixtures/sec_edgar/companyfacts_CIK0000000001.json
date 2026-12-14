@@ -1,0 +1,69 @@
+{
+  "cik": 1,
+  "entityName": "Synthetic Issuer One",
+  "facts": {
+    "us-gaap": {
+      "Assets": {
+        "label": "Assets",
+        "units": {
+          "USD": [
+            {
+              "end": "2025-12-31",
+              "val": 123,
+              "accn": "0000000001-26-000001",
+              "form": "10-K",
+              "filed": "2026-03-03",
+              "fy": 2025,
+              "fp": "FY"
+            }
+          ]
+        }
+      },
+      "RevenueFromContractWithCustomerExcludingAssessedTax": {
+        "label": "Revenue",
+        "units": {
+          "USD": [
+            {
+              "start": "2025-01-01",
+              "end": "2025-12-31",
+              "val": 456,
+              "accn": "0000000001-26-000001",
+              "form": "10-K",
+              "filed": "2026-03-03",
+              "fy": 2025,
+              "fp": "FY"
+            }
+          ],
+          "EUR": [
+            {
+              "start": "2025-01-01",
+              "end": "2025-12-31",
+              "val": 789,
+              "accn": "0000000001-26-000001",
+              "form": "10-K",
+              "filed": "2026-03-03",
+              "fy": 2025,
+              "fp": "FY"
+            }
+          ]
+        }
+      }
+    },
+    "synthetic-taxonomy": {
+      "ExampleConcept": {
+        "label": "Synthetic custom concept",
+        "units": {
+          "shares": [
+            {
+              "end": "2025-12-31",
+              "val": 10,
+              "accn": "0000000001-26-000001",
+              "form": "10-K",
+              "filed": "2026-03-03"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

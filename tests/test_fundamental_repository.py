@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import create_engine, select, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.db.models import (
@@ -38,7 +38,7 @@ def postgres_fundamental_db(monkeypatch):
     with engine.connect() as connection:
         revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one_or_none()
         server_version = connection.exec_driver_sql("SHOW server_version_num").scalar_one()
-    if revision != "0004_fundamental_data":
+    if revision != "0006_collect_store":
         engine.dispose()
         pytest.fail("PostgreSQL test database must be migrated with alembic upgrade head before fundamental tests")
     if int(server_version) // 10000 != 16:
@@ -104,6 +104,13 @@ def _observation(entity_id, *, record_id: str | None = None, available_at: datet
     return save_fundamental_observation(**values)
 
 
+def _assert_trigger_integrity_error(exc_info, constraint_name: str) -> None:
+    cause = exc_info.value.__cause__
+    assert isinstance(cause, IntegrityError)
+    assert cause.orig.sqlstate == "23514"
+    assert cause.orig.diag.constraint_name == constraint_name
+
+
 def test_cik_registration_is_unique_and_same_entity_can_link_multiple_assets(postgres_fundamental_db):
     _, test_session = postgres_fundamental_db
     entity_id, cik = _entity()
@@ -144,27 +151,30 @@ def test_asset_mapping_requires_existing_asset_and_rejects_conflicting_overlap(p
         fundamental_entity_id=entity_a, asset_id=asset_id, valid_from=start,
         mapping_source="reviewed source", mapping_quality="VERIFIED",
     )
-    with pytest.raises(FundamentalIntegrityError, match="overlapping or conflicting"):
+    with pytest.raises(FundamentalIntegrityError, match="overlapping or conflicting") as exc_info:
         link_fundamental_entity_to_asset(
             fundamental_entity_id=entity_b, asset_id=asset_id, valid_from=start + timedelta(days=1),
             mapping_source="reviewed source", mapping_quality="VERIFIED",
         )
+    _assert_trigger_integrity_error(exc_info, "ck_fundamental_entity_assets_trigger_integrity")
 
 
 def test_observation_revision_chain_and_context_unit_rows_are_preserved(postgres_fundamental_db):
     _, test_session = postgres_fundamental_db
     entity_id, _ = _entity()
+    run_id = uuid4().hex
     first_time = datetime(2026, 2, 16, tzinfo=timezone.utc)
-    first_id = _observation(entity_id, record_id="fact-revision-chain", available_at=first_time)
+    first_record_id = f"fact-revision-chain-{run_id}"
+    first_id = _observation(entity_id, record_id=first_record_id, available_at=first_time)
     second_id = _observation(
-        entity_id, record_id="fact-revision-chain", available_at=first_time + timedelta(days=2),
+        entity_id, record_id=first_record_id, available_at=first_time + timedelta(days=2),
         revision=2, supersedes_id=first_id, value_numeric=Decimal("1250"),
     )
     usd_context_id = _observation(
-        entity_id, record_id="fact-context-usd", context_id="ctx-consolidated", value_numeric=Decimal("7"),
+        entity_id, record_id=f"fact-context-usd-{run_id}", context_id="ctx-consolidated", value_numeric=Decimal("7"),
     )
     share_context_id = _observation(
-        entity_id, record_id="fact-context-shares", context_id="ctx-class-a",
+        entity_id, record_id=f"fact-context-shares-{run_id}", context_id="ctx-class-a",
         value_numeric=Decimal("9"), unit="shares", currency=None,
     )
     with test_session() as session:
@@ -180,14 +190,19 @@ def test_invalid_supersedes_and_duplicate_revision_are_rejected(postgres_fundame
     _, _test_session = postgres_fundamental_db
     entity_id, _ = _entity()
     other_entity_id, _ = _entity()
-    base_id = _observation(entity_id, record_id="fact-base")
-    unrelated_id = _observation(entity_id, record_id="fact-unrelated")
-    with pytest.raises(FundamentalIntegrityError, match="different fundamental fact identity"):
-        _observation(entity_id, record_id="fact-base", revision=2, supersedes_id=unrelated_id)
-    with pytest.raises(FundamentalIntegrityError, match="different fundamental fact identity"):
-        _observation(other_entity_id, record_id="fact-base", revision=2, supersedes_id=base_id)
+    run_id = uuid4().hex
+    base_record_id = f"fact-base-{run_id}"
+    unrelated_record_id = f"fact-unrelated-{run_id}"
+    base_id = _observation(entity_id, record_id=base_record_id)
+    unrelated_id = _observation(entity_id, record_id=unrelated_record_id)
+    with pytest.raises(FundamentalIntegrityError, match="different fundamental fact identity") as exc_info:
+        _observation(entity_id, record_id=base_record_id, revision=2, supersedes_id=unrelated_id)
+    _assert_trigger_integrity_error(exc_info, "ck_fundamental_observations_trigger_integrity")
+    with pytest.raises(FundamentalIntegrityError, match="different fundamental fact identity") as exc_info:
+        _observation(other_entity_id, record_id=base_record_id, revision=2, supersedes_id=base_id)
+    _assert_trigger_integrity_error(exc_info, "ck_fundamental_observations_trigger_integrity")
     with pytest.raises(FundamentalIntegrityError):
-        _observation(entity_id, record_id="fact-base")
+        _observation(entity_id, record_id=base_record_id)
 
 
 def test_fundamental_observations_are_append_only(postgres_fundamental_db):
@@ -262,10 +277,11 @@ def test_feature_fundamental_input_enforces_fk_revision_and_cutoff(postgres_fund
         assert session.scalar(select(FeatureRunFundamentalInputRecord.revision).where(
             FeatureRunFundamentalInputRecord.feature_run_id == run_id,
         )) == 1
-    with pytest.raises(FundamentalIntegrityError, match="revision"):
+    with pytest.raises(FundamentalIntegrityError, match="revision") as exc_info:
         record_feature_run_fundamental_inputs(
             feature_run_id=run_id, observations=[(observation_id, 2)],
         )
+    _assert_trigger_integrity_error(exc_info, "ck_feature_run_fundamental_inputs_trigger_integrity")
     with pytest.raises(FundamentalIntegrityError):
         record_feature_run_fundamental_inputs(
             feature_run_id=run_id, observations=[(999999999, 1)],

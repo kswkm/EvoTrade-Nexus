@@ -1,0 +1,17 @@
+{
+  "0": {
+    "cik_str": 1,
+    "ticker": "SYN",
+    "title": "Synthetic Issuer One"
+  },
+  "1": {
+    "cik_str": 2,
+    "ticker": "SYN",
+    "title": "Synthetic Issuer Two"
+  },
+  "2": {
+    "cik_str": 1,
+    "ticker": "SYN.A",
+    "title": "Synthetic Issuer One"
+  }
+}

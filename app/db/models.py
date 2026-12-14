@@ -2,6 +2,7 @@ import uuid
 
 from sqlalchemy import (
     Boolean,
+    BigInteger,
     CheckConstraint,
     Date,
     DateTime,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy import Uuid
@@ -457,4 +459,139 @@ class FeatureRunFundamentalInputRecord(Base):
     __table_args__ = (
         CheckConstraint("revision > 0", name="ck_feature_run_fundamental_inputs_revision_positive"),
         Index("ix_feature_run_fundamental_inputs_observation", "fundamental_observation_id"),
+    )
+
+
+class FundamentalPayloadObjectRecord(Base):
+    __tablename__ = "fundamental_payload_objects"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    byte_length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="ck_fundamental_payload_objects_sha256"),
+        CheckConstraint("byte_length >= 0", name="ck_fundamental_payload_objects_length"),
+        UniqueConstraint("sha256", name="uq_fundamental_payload_objects_sha256"),
+        UniqueConstraint("payload_uri", name="uq_fundamental_payload_objects_uri"),
+    )
+
+
+class FundamentalPayloadManifestRecord(Base):
+    __tablename__ = "fundamental_payload_manifests"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    object_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_payload_objects.id", ondelete="RESTRICT"), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    dataset: Mapped[str] = mapped_column(String(64), nullable=False)
+    fundamental_entity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_entities.id", ondelete="RESTRICT"), nullable=True)
+    provider_entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    accession_number: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    original_filename: Mapped[str] = mapped_column(String(256), nullable=False)
+    content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_identifier: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    retrieved_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("provider = lower(provider) AND length(trim(provider)) > 0", name="ck_fundamental_payload_manifests_provider"),
+        CheckConstraint("length(trim(dataset)) > 0 AND length(trim(original_filename)) > 0", name="ck_fundamental_payload_manifests_labels"),
+        CheckConstraint("length(trim(request_identifier)) > 0", name="ck_fundamental_payload_manifests_request"),
+        CheckConstraint("fundamental_entity_id IS NOT NULL OR provider_entity_id IS NOT NULL OR dataset IN ('company_tickers', 'submissions_index')", name="ck_fundamental_payload_manifests_subject"),
+        Index("uq_fundamental_payload_manifest_idempotency", "provider", "dataset", "idempotency_key", unique=True, postgresql_where=text("idempotency_key IS NOT NULL")),
+        Index("ix_fundamental_payload_manifest_entity_time", "fundamental_entity_id", "retrieved_at"),
+    )
+
+
+class FundamentalCollectionAttemptRecord(Base):
+    __tablename__ = "fundamental_collection_attempts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    dataset: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    scope: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    scope_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    collector_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    started_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("provider = lower(provider) AND length(trim(provider)) > 0", name="ck_fundamental_collection_attempts_provider"),
+        CheckConstraint("length(trim(dataset)) > 0 AND length(trim(idempotency_key)) > 0", name="ck_fundamental_collection_attempts_identity"),
+        CheckConstraint("scope_hash ~ '^[0-9a-f]{64}$'", name="ck_fundamental_collection_attempts_scope_hash"),
+        UniqueConstraint("provider", "dataset", "idempotency_key", name="uq_fundamental_collection_attempts_idempotency"),
+    )
+
+
+class FundamentalCollectionAttemptEventRecord(Base):
+    __tablename__ = "fundamental_collection_attempt_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    attempt_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_collection_attempts.id", ondelete="RESTRICT"), nullable=False)
+    event_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_no: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    fundamental_entity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_entities.id", ondelete="RESTRICT"), nullable=True)
+    attempt_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    occurred_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    error_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checkpoint: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    collection_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_collection_runs.id", ondelete="RESTRICT"), nullable=True)
+    payload_manifest_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_payload_manifests.id", ondelete="RESTRICT"), nullable=True)
+    event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("event_no > 0", name="ck_fundamental_collection_attempt_events_no"),
+        CheckConstraint("attempt_number IS NULL OR attempt_number > 0", name="ck_fundamental_collection_attempt_events_attempt_number"),
+        CheckConstraint("event_hash ~ '^[0-9a-f]{64}$'", name="ck_fundamental_collection_attempt_events_hash"),
+        CheckConstraint("event_type IN ('STARTED','RESUMED','ENTITY_STARTED','ENTITY_RETRY','ENTITY_SUCCEEDED','ENTITY_FAILED','ENTITY_SKIPPED','INTERRUPTED','COMPLETED','FAILED','CANCELLED')", name="ck_fundamental_collection_attempt_events_type"),
+        UniqueConstraint("attempt_id", "event_key", name="uq_fundamental_collection_attempt_event_key"),
+        UniqueConstraint("attempt_id", "event_no", name="uq_fundamental_collection_attempt_event_no"),
+        Index("ix_fundamental_collection_attempt_event_entity", "fundamental_entity_id", "attempt_id", "event_no"),
+    )
+
+
+class FundamentalCollectionRunPayloadRecord(Base):
+    __tablename__ = "fundamental_collection_run_payloads"
+    collection_run_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_collection_runs.id", ondelete="RESTRICT"), primary_key=True)
+    payload_manifest_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_payload_manifests.id", ondelete="RESTRICT"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+    __table_args__ = (CheckConstraint("length(trim(role)) > 0", name="ck_fundamental_collection_run_payload_role"),)
+
+
+class FundamentalObservationPayloadRecord(Base):
+    __tablename__ = "fundamental_observation_payloads"
+    observation_id: Mapped[int] = mapped_column(Integer, ForeignKey("fundamental_observations.id", ondelete="RESTRICT"), primary_key=True)
+    payload_manifest_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_payload_manifests.id", ondelete="RESTRICT"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+    __table_args__ = (CheckConstraint("length(trim(role)) > 0", name="ck_fundamental_observation_payload_role"),)
+
+
+class FundamentalCollectionRunObservationRecord(Base):
+    __tablename__ = "fundamental_collection_run_observations"
+    collection_run_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("fundamental_collection_runs.id", ondelete="RESTRICT"), primary_key=True)
+    observation_id: Mapped[int] = mapped_column(Integer, ForeignKey("fundamental_observations.id", ondelete="RESTRICT"), primary_key=True)
+
+
+class FundamentalObservationLineageRecord(Base):
+    __tablename__ = "fundamental_observation_lineage"
+    observation_id: Mapped[int] = mapped_column(Integer, ForeignKey("fundamental_observations.id", ondelete="RESTRICT"), primary_key=True)
+    logical_fact_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    logical_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    identity_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    identity_payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    supersedes_observation_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("fundamental_observations.id", ondelete="RESTRICT"), nullable=True, unique=True)
+
+    __table_args__ = (
+        CheckConstraint("logical_fact_id ~ '^[0-9a-f]{64}$'", name="ck_fundamental_observation_lineage_hash"),
+        CheckConstraint("logical_revision IS NULL OR logical_revision > 0", name="ck_fundamental_observation_lineage_revision"),
+        CheckConstraint("supersedes_observation_id IS NULL OR supersedes_observation_id <> observation_id", name="ck_fundamental_observation_lineage_not_self"),
+        Index("uq_fundamental_observation_lineage_revision", "logical_fact_id", "logical_revision", unique=True, postgresql_where=text("logical_revision IS NOT NULL")),
     )
