@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import sessionmaker
 
 from app.db.models import (
     FundamentalCollectionAttemptEventRecord,
@@ -18,29 +16,23 @@ from app.db.models import (
     FundamentalCollectionRunRecord,
     FundamentalEntityRecord,
     FundamentalObservationRecord,
+    FundamentalPayloadManifestRecord,
+    FundamentalPayloadObjectRecord,
 )
 from app.services import fundamental_repository as repository
-from app.services.fundamental_repository import FundamentalIntegrityError
+from app.services.fundamental_repository import (
+    FundamentalIntegrityError,
+    FundamentalPersistenceError,
+)
 from app.services.fundamental_repository import build_logical_fact_id
 from app.services.raw_payload_store import LocalRawPayloadStore
 
 
 @pytest.fixture
-def postgres_collection_db(monkeypatch):
-    url = os.getenv("EVOTRADE_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Set EVOTRADE_TEST_DATABASE_URL to a dedicated PostgreSQL 16 database")
-    engine = create_engine(url)
-    with engine.connect() as conn:
-        version = int(conn.exec_driver_sql("SHOW server_version_num").scalar_one())
-        revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
-    if version // 10000 != 16 or revision != "0006_collect_store":
-        engine.dispose()
-        pytest.fail("collection store integration tests require fresh PostgreSQL 16 at migration 0006")
-    factory = sessionmaker(bind=engine, expire_on_commit=False)
+def postgres_collection_db(monkeypatch, postgres_test_database):
+    engine, factory = postgres_test_database
     monkeypatch.setattr(repository, "SessionLocal", factory)
-    yield engine, factory
-    engine.dispose()
+    return engine, factory
 
 
 def test_attempt_idempotency_and_append_only_event_sequence(postgres_collection_db):
@@ -195,9 +187,10 @@ def test_raw_only_run_links_attempt_entity_and_payload_without_observations(
         occurred_at=now,
     )
 
-    stored = LocalRawPayloadStore(tmp_path).put(
-        b'{"cik":1,"entityName":"synthetic","facts":{}}'
-    )
+    store = LocalRawPayloadStore(tmp_path)
+    payload_bytes = f'{{"cik":1,"entityName":"synthetic-{uuid4()}","facts":{{}}}}'.encode()
+    stored = store.put(payload_bytes)
+    assert store.put(payload_bytes) == stored
     manifest_id = repository.record_payload_manifest(
         sha256=stored.sha256,
         payload_uri=stored.uri,
@@ -212,6 +205,37 @@ def test_raw_only_run_links_attempt_entity_and_payload_without_observations(
         idempotency_key=f"raw-only-payload-{uuid4()}",
         retrieved_at=now,
     )
+    with factory() as session:
+        manifest = session.get(FundamentalPayloadManifestRecord, manifest_id)
+        payload_object = session.get(
+            FundamentalPayloadObjectRecord,
+            manifest.object_id,
+        )
+        assert payload_object.payload_uri == stored.uri
+        assert payload_object.sha256 == stored.sha256
+        assert payload_object.byte_length == stored.byte_length
+    valid_audit = store.audit_payloads({stored.sha256: stored.byte_length})
+    assert valid_audit.missing_payload_hashes == ()
+    assert valid_audit.corrupt_payload_hashes == ()
+
+    orphan = store.put(b"unreferenced synthetic payload")
+    with factory() as session:
+        assert session.scalar(
+            select(func.count()).select_from(FundamentalPayloadObjectRecord).where(
+                FundamentalPayloadObjectRecord.sha256 == orphan.sha256
+            )
+        ) == 0
+        assert session.scalar(
+            select(func.count()).select_from(FundamentalPayloadManifestRecord).where(
+                FundamentalPayloadManifestRecord.object_id
+                == select(FundamentalPayloadObjectRecord.id).where(
+                    FundamentalPayloadObjectRecord.sha256 == orphan.sha256
+                ).scalar_subquery()
+            )
+        ) == 0
+    orphan_audit = store.audit_payloads({stored.sha256: stored.byte_length})
+    assert [path.name for path in orphan_audit.orphan_payloads] == [orphan.sha256]
+
     repository.append_collection_attempt_event(
         attempt_id=attempt_id,
         event_key="entity-succeeded",
@@ -270,6 +294,33 @@ def test_raw_only_run_links_attempt_entity_and_payload_without_observations(
                 FundamentalObservationRecord.fundamental_entity_id == entity_id
             )
         ) == 0
+
+    # These bytes and DB rows belong to this test; the enclosing DB transaction rolls back.
+    stored_path = (
+        tmp_path
+        / "objects"
+        / "sha256"
+        / stored.sha256[:2]
+        / stored.sha256
+    )
+    stored_path.unlink()
+    missing_audit = store.audit_payloads({stored.sha256: stored.byte_length})
+    assert missing_audit.missing_payload_hashes == (stored.sha256,)
+    with pytest.raises(FundamentalPersistenceError):
+        repository.record_payload_manifest(
+            sha256=stored.sha256,
+            payload_uri=stored.uri,
+            byte_length=stored.byte_length,
+            provider="sec_edgar",
+            dataset="companyfacts",
+            fundamental_entity_id=entity_id,
+            provider_entity_id=cik,
+            original_filename=f"CIK{cik}.json",
+            request_identifier=f"/api/xbrl/companyfacts/CIK{cik}.json",
+            content_type="application/json",
+            idempotency_key=f"missing-payload-{uuid4()}",
+            retrieved_at=now,
+        )
 
 
 def test_entity_result_rolls_back_run_item_and_observation_on_db_constraint(postgres_collection_db):

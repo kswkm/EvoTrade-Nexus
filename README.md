@@ -103,6 +103,29 @@ curl -X POST http://localhost:8000/api/v1/risk/validate-order \
 - Trade execution must pass the risk engine.
 - Experimental strategies are not promoted without validation.
 
+## SEC EDGAR collector operations
+
+The SEC collector is not enabled for live access by this configuration example.
+Before separately approving any SEC connection, configure these values locally:
+
+- `SEC_USER_AGENT`: product/version plus a real, monitored contact address.
+  The value is validated before client construction and is not logged. Never
+  use the `.invalid` addresses found in tests as an operational contact.
+- `SEC_APPROVED_CIKS`: comma-separated CIKs explicitly approved by the operator.
+  Collection fails when the list is empty or any requested CIK is not listed.
+- `SEC_RAW_PAYLOAD_ROOT`: an absolute persistent storage path. Production
+  collection rejects missing, temporary, and pytest paths.
+- `SEC_RAW_PAYLOAD_MAX_BYTES`: total content-addressed object quota; the default
+  is 10 GiB. Reaching it rejects new payloads and does not delete old objects.
+- `SEC_RETRY_AFTER_MAX_SECONDS`: maximum automatic `Retry-After` delay; the
+  default is 60 seconds. A larger server delay fails/defer the request without
+  sleeping or making a shorter retry.
+
+The payload volume and database manifests must be backed up and audited
+together. Follow the backup, restore, and dangling-reference procedures in
+`docs/SEC_EDGAR_COLLECTION_FOUNDATION.md`. This configuration does not authorize
+or initiate a live SEC request.
+
 ## Tech stack
 
 - Python

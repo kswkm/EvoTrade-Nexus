@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     sec_request_timeout: float = Field(default=10.0, gt=0, le=120)
     sec_max_retries: int = Field(default=3, ge=0, le=8)
     sec_max_response_bytes: int = Field(default=10_485_760, ge=1024, le=104_857_600)
+    sec_retry_after_max_seconds: float = Field(default=60.0, gt=0, le=3600)
+    sec_approved_ciks: str = ""
+    sec_raw_payload_root: str = ""
+    sec_raw_payload_max_bytes: int = Field(
+        default=10 * 1024 * 1024 * 1024,
+        ge=1,
+        le=1024 * 1024 * 1024 * 1024,
+    )
     risk_max_position_value: float = 100000.0
     risk_max_daily_loss_pct: float = 0.05
     risk_max_order_value_pct: float = 0.20

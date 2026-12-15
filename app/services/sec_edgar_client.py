@@ -53,6 +53,10 @@ class SECTimeoutError(SECRequestError):
     """Request timed out after the bounded retry policy."""
 
 
+class SECRetryAfterTooLongError(SECRequestError):
+    """SEC requested a delay beyond the configured automatic retry window."""
+
+
 @dataclass(frozen=True)
 class SECResponse:
     status_code: int
@@ -147,8 +151,16 @@ class SECEDGARClient:
                  now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
         self.settings = settings or get_settings()
         self.user_agent = _validate_user_agent(self.settings.sec_user_agent)
+        if self.settings.app_env == "production":
+            contact_domain = self.user_agent.rsplit("@", 1)[1][:-1].casefold()
+            if contact_domain == "invalid" or contact_domain.endswith(".invalid"):
+                raise SECConfigurationError(
+                    "SEC_USER_AGENT must use an operator-configured monitored contact"
+                )
         if self.settings.sec_request_timeout <= 0 or self.settings.sec_max_retries < 0 or self.settings.sec_max_response_bytes < 1:
             raise SECConfigurationError("SEC timeout, retry, and response-size settings must be positive and bounded")
+        if self.settings.sec_retry_after_max_seconds <= 0:
+            raise SECConfigurationError("SEC Retry-After maximum must be positive")
         self._limiter = rate_limiter or SEC_RATE_LIMITER
         self._sleep = sleeper
         self._random = random_value
@@ -305,12 +317,20 @@ class SECEDGARClient:
         value = value.strip()
         try:
             seconds = float(value)
-            return max(0.0, seconds) if math.isfinite(seconds) and seconds >= 0 else None
+            if not math.isfinite(seconds) or seconds < 0:
+                return None
         except ValueError:
             try:
                 retry_at = parsedate_to_datetime(value)
                 if retry_at.tzinfo is None:
                     retry_at = retry_at.replace(tzinfo=timezone.utc)
-                return max(0.0, (retry_at - self._now()).total_seconds())
-            except (TypeError, ValueError, OverflowError):
+                seconds = (retry_at - self._now()).total_seconds()
+                if seconds < 0:
+                    return None
+            except (IndexError, TypeError, ValueError, OverflowError):
                 return None
+        if seconds > self.settings.sec_retry_after_max_seconds:
+            raise SECRetryAfterTooLongError(
+                "SEC Retry-After exceeds the configured maximum; retry was deferred"
+            )
+        return seconds

@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 
 from app.core.config import Settings
 from app.services.fundamental_repository import (
@@ -15,7 +16,10 @@ from app.services.fundamental_repository import (
 )
 from app.services.raw_payload_store import LocalRawPayloadStore, RawPayloadStoreError
 from app.services.sec_edgar_client import SECEDGARClient
-from app.services.sec_fundamental_collector import SECFundamentalCollector
+from app.services.sec_fundamental_collector import (
+    SECCollectorError,
+    SECFundamentalCollector,
+)
 from app.services.sec_collection_policy import (
     SEC_COLLECTOR_VERSION,
     SEC_DATASET,
@@ -144,13 +148,20 @@ def load_bytes(name: str) -> bytes:
     return (FIXTURES / name).read_bytes()
 
 
-def make_collector(tmp_path, handler, repository=None):
+def make_collector(
+    tmp_path,
+    handler,
+    repository=None,
+    *,
+    approved_ciks="1",
+):
     settings = Settings(
         _env_file=None,
         sec_user_agent=USER_AGENT,
         sec_request_timeout=1,
         sec_max_retries=0,
         sec_max_response_bytes=1024 * 1024,
+        sec_approved_ciks=approved_ciks,
     )
     client = SECEDGARClient(
         settings=settings,
@@ -166,6 +177,51 @@ def make_collector(tmp_path, handler, repository=None):
         now=lambda: RECEIVED_AT,
     )
     return collector, client, repo
+
+
+def test_cik_allowlist_is_required_and_checked_before_side_effects(tmp_path):
+    requests = []
+    collector, client, repository = make_collector(
+        tmp_path,
+        lambda request: requests.append(request)
+        or fixture_handler()(request),
+        approved_ciks="",
+    )
+    with pytest.raises(SECCollectorError, match="allowlist is not configured"):
+        collector.collect_ciks(["1"], idempotency_key="missing-allowlist")
+    assert requests == []
+    assert repository.attempts == {}
+    client.close()
+
+
+def test_unapproved_or_mixed_ciks_are_rejected_atomically(tmp_path):
+    requests = []
+    collector, client, repository = make_collector(
+        tmp_path,
+        lambda request: requests.append(request)
+        or fixture_handler()(request),
+        approved_ciks="1",
+    )
+    with pytest.raises(SECCollectorError, match="not in the approved"):
+        collector.collect_ciks(["1", "2"], idempotency_key="mixed-allowlist")
+    assert requests == []
+    assert repository.attempts == {}
+    client.close()
+
+
+def test_invalid_cik_is_rejected_before_collection_side_effects(tmp_path):
+    requests = []
+    collector, client, repository = make_collector(
+        tmp_path,
+        lambda request: requests.append(request)
+        or fixture_handler()(request),
+        approved_ciks="1",
+    )
+    with pytest.raises(ValueError, match="CIK"):
+        collector.collect_ciks(["not-a-cik"], idempotency_key="invalid-cik")
+    assert requests == []
+    assert repository.attempts == {}
+    client.close()
 
 
 def fixture_handler(*, wrong_cik_for: set[str] | None = None):
@@ -373,7 +429,9 @@ def test_cik_mismatch_is_entity_failure_and_collection_is_partial(tmp_path):
         requests.append(request)
         return fixture_handler(wrong_cik_for={"0000000002"})(request)
 
-    collector, client, repository = make_collector(tmp_path, handler)
+    collector, client, repository = make_collector(
+        tmp_path, handler, approved_ciks="1,2"
+    )
     try:
         result = collector.collect_ciks(["1", "2"], idempotency_key="partial-run")
         assert result.status == "PARTIAL"

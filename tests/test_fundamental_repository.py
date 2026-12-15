@@ -1,14 +1,12 @@
 from __future__ import annotations
 
-import os
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import create_engine, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.orm import sessionmaker
 
 from app.db.models import (
     AssetRecord,
@@ -30,24 +28,10 @@ from app.services.fundamental_repository import (
 
 
 @pytest.fixture
-def postgres_fundamental_db(monkeypatch):
-    database_url = os.environ.get("EVOTRADE_TEST_DATABASE_URL")
-    if not database_url:
-        pytest.skip("Set EVOTRADE_TEST_DATABASE_URL to a dedicated PostgreSQL 16 database migrated to head")
-    engine = create_engine(database_url)
-    with engine.connect() as connection:
-        revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one_or_none()
-        server_version = connection.exec_driver_sql("SHOW server_version_num").scalar_one()
-    if revision != "0006_collect_store":
-        engine.dispose()
-        pytest.fail("PostgreSQL test database must be migrated with alembic upgrade head before fundamental tests")
-    if int(server_version) // 10000 != 16:
-        engine.dispose()
-        pytest.fail("Fundamental migration and trigger tests require PostgreSQL 16")
-    test_session = sessionmaker(autocommit=False, autoflush=False, bind=engine, expire_on_commit=False)
+def postgres_fundamental_db(monkeypatch, postgres_test_database):
+    engine, test_session = postgres_test_database
     monkeypatch.setattr(repository, "SessionLocal", test_session)
-    yield engine, test_session
-    engine.dispose()
+    return engine, test_session
 
 
 def _cik() -> str:

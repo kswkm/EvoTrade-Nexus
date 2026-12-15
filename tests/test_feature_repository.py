@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import os
 from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, func, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import sessionmaker
 
 from app.db.models import AssetFeatureRecord, FeatureDefinitionRecord, FeatureRunInputRecord, FeatureRunRecord
 from app.services import feature_repository, market_repository
@@ -17,21 +15,11 @@ from app.services.market_repository import register_provider_asset, save_market_
 
 
 @pytest.fixture
-def postgres_feature_db(monkeypatch):
-    database_url = os.environ.get("EVOTRADE_TEST_DATABASE_URL")
-    if not database_url:
-        pytest.skip("Set EVOTRADE_TEST_DATABASE_URL to a dedicated migrated PostgreSQL test database")
-    engine = create_engine(database_url)
-    with engine.connect() as connection:
-        revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one_or_none()
-    if revision != "0006_collect_store":
-        engine.dispose()
-        pytest.fail("PostgreSQL test database must be migrated with alembic upgrade head before feature tests")
-    TestSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, expire_on_commit=False)
+def postgres_feature_db(monkeypatch, postgres_test_database):
+    engine, TestSession = postgres_test_database
     monkeypatch.setattr(market_repository, "SessionLocal", TestSession)
     monkeypatch.setattr(feature_repository, "SessionLocal", TestSession)
-    yield engine, TestSession
-    engine.dispose()
+    return engine, TestSession
 
 
 def test_feature_run_records_pit_inputs_revisions_and_reproducible_results(postgres_feature_db):

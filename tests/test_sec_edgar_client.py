@@ -19,6 +19,7 @@ from app.services.sec_edgar_client import (
     SECRequestError,
     SECResponseValidationError,
     SECResponseTooLargeError,
+    SECRetryAfterTooLongError,
     SECTimeoutError,
     validate_sec_url,
 )
@@ -39,7 +40,8 @@ class NoWaitLimiter:
 
 def make_settings(**overrides):
     values = dict(sec_user_agent=USER_AGENT, sec_request_timeout=1,
-                  sec_max_retries=2, sec_max_response_bytes=1024)
+                  sec_max_retries=2, sec_max_response_bytes=1024,
+                  sec_retry_after_max_seconds=60)
     values.update(overrides)
     return Settings(_env_file=None, **values)
 
@@ -72,7 +74,7 @@ def test_only_typed_sec_https_urls_are_allowed():
             validate_sec_url(url)
 
 
-def test_missing_or_invalid_user_agent_fails_before_transport():
+def test_missing_or_invalid_user_agent_fails_before_transport(caplog):
     calls = []
     transport = httpx.MockTransport(lambda request: calls.append(request) or response(payload=facts()))
     with pytest.raises(SECConfigurationError):
@@ -91,6 +93,33 @@ def test_missing_or_invalid_user_agent_fails_before_transport():
             transport=transport,
         )
     assert calls == []
+    assert "test-contact@example.invalid" not in caplog.text
+
+
+def test_invalid_test_contact_cannot_be_used_in_production():
+    calls = []
+    with pytest.raises(SECConfigurationError, match="operator-configured"):
+        SECEDGARClient(
+            settings=make_settings(app_env="production"),
+            transport=httpx.MockTransport(
+                lambda request: calls.append(request) or response(payload=facts())
+            ),
+        )
+    assert calls == []
+
+
+def test_sec_operational_settings_are_read_from_environment(monkeypatch):
+    monkeypatch.setenv("SEC_RETRY_AFTER_MAX_SECONDS", "45")
+    monkeypatch.setenv("SEC_APPROVED_CIKS", "1, 2")
+    monkeypatch.setenv("SEC_RAW_PAYLOAD_ROOT", "C:\\sec-payloads")
+    monkeypatch.setenv("SEC_RAW_PAYLOAD_MAX_BYTES", "4096")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.sec_retry_after_max_seconds == 45
+    assert settings.sec_approved_ciks == "1, 2"
+    assert settings.sec_raw_payload_root == "C:\\sec-payloads"
+    assert settings.sec_raw_payload_max_bytes == 4096
 
 
 def test_valid_request_preserves_body_metadata_and_user_agent():
@@ -253,6 +282,47 @@ def test_invalid_infinite_retry_after_uses_bounded_backoff():
     )
     assert client.get_company_facts("320193").status_code == 200
     assert sleeps == [0.5]
+    client.close()
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("5", 5.0),
+        ("60", 60.0),
+        ("-1", None),
+        ("invalid-date", None),
+        ("inf", None),
+        ("nan", None),
+    ],
+)
+def test_retry_after_parsing_is_bounded_and_invalid_values_fall_back(header, expected):
+    client = SECEDGARClient(
+        settings=make_settings(),
+        transport=httpx.MockTransport(lambda request: response(payload=facts())),
+        rate_limiter=NoWaitLimiter(),
+        sleeper=lambda _: None,
+    )
+    assert client._retry_after(header) == expected
+    client.close()
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_retry_after_above_limit_defers_without_sleep_or_retry(status):
+    calls, sleeps = [], []
+    client = SECEDGARClient(
+        settings=make_settings(sec_max_retries=2, sec_retry_after_max_seconds=60),
+        transport=httpx.MockTransport(
+            lambda request: calls.append(request)
+            or response(status, payload={}, headers={"Retry-After": "86400"})
+        ),
+        rate_limiter=NoWaitLimiter(),
+        sleeper=sleeps.append,
+    )
+    with pytest.raises(SECRetryAfterTooLongError, match="retry was deferred"):
+        client.get_company_facts("320193")
+    assert len(calls) == 1
+    assert sleeps == []
     client.close()
 
 

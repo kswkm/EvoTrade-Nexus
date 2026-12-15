@@ -50,6 +50,10 @@ Set `SEC_USER_AGENT` locally to a product/version and a monitored contact
 address. It is required before client construction and is never logged by the
 client. `SEC_REQUEST_TIMEOUT`, `SEC_MAX_RETRIES`, and
 `SEC_MAX_RESPONSE_BYTES` bound request duration, retry count, and body size.
+`SEC_RETRY_AFTER_MAX_SECONDS` defaults to 60 seconds. A larger numeric or
+HTTP-date `Retry-After` raises a defer/failure error without sleeping or making
+a shorter automatic retry. Invalid and negative values fall back to bounded
+exponential backoff with jitter.
 403, 404, redirects, validation failures, and permanent client errors are not
 retried. 429 prefers `Retry-After`; 5xx and transport failures use bounded
 exponential backoff with jitter.
@@ -98,17 +102,74 @@ amendments. Ambiguous identity means no logical supersedes link.
   through a shared distributed limiter before scaling out.
 - SEC requests require an operator-configured `SEC_USER_AGENT` containing the
   product/version and a real monitored contact. No contact is checked into the
-  repository, and this value is not logged by the client.
+  repository, and this value is not logged by the client. `.invalid` contacts
+  are test-only and are rejected when the application environment is
+  production. Operators must provide the real contact locally.
+- `SEC_APPROVED_CIKS` is a comma-separated operator-maintained allowlist. It has
+  no checked-in defaults. Every requested CIK is normalized and the complete
+  request is rejected before repository or network work if the allowlist is
+  empty or any CIK is unapproved.
+- `SEC_RAW_PAYLOAD_ROOT` must be explicitly configured for production as an
+  absolute persistent path outside temporary and pytest directories.
+  `SEC_RAW_PAYLOAD_MAX_BYTES` defaults to 10 GiB and caps stored object bytes;
+  individual response limits remain separately controlled by
+  `SEC_MAX_RESPONSE_BYTES`. Exceeding the total quota rejects the new payload
+  and does not delete existing objects. Quota writes are serialized across
+  threads and processes sharing the same local filesystem.
 - Retries are bounded. 403, 404, redirects, malformed responses, and other
   permanent 4xx errors are not retried; 429 honors `Retry-After`; 5xx and
   transport failures use capped exponential backoff with jitter.
 - PostgreSQL rows contain hashes and URIs, not raw provider JSON bytes.
 - Keep raw storage on a backed-up volume with access controls appropriate for
-  retained SEC source files. Define retention and object-store policy before
-  production collection.
+  retained SEC source files. Define the backup cadence, retention, off-site
+  policy, and restore owner before production collection; no backup service is
+  configured by this application.
 - Do not run SEC collection in production until the client, response
   validation, rate limiting, recovery policies, and dedicated PostgreSQL 16
   integration tests have been reviewed and deployment configuration is approved.
+
+## Raw payload backup, audit, and recovery
+
+- Back up both the complete `SEC_RAW_PAYLOAD_ROOT` object tree and the database
+  rows in `fundamental_payload_objects`, `fundamental_payload_manifests`, and
+  their run/observation link tables. Keep the two backup sets associated by a
+  recorded backup time or snapshot identifier; do not treat a database-only
+  backup as a complete collection backup.
+- Operators must set and document the backup interval, retention period,
+  encryption/access controls, and recovery owner before collection. This
+  repository does not connect to or configure an external backup system.
+- Before and after a backup or restore, run the read-only payload audit. Compare
+  every referenced object's SHA-256 and byte length with its file, and report
+  both files without manifests (orphans) and manifests whose files are missing
+  (dangling references). Never auto-delete audit findings.
+- Restore only from a preserved backup into an isolated recovery location.
+  Verify the original SHA-256 and byte length there before considering a
+  no-overwrite restore to the content-addressed destination. Re-run the
+  read-only audit afterward.
+- If the exact original bytes cannot be found, record the reference as
+  unrecoverable outside the append-only source records. Do not edit or delete
+  its manifest or observations, and do not treat a later SEC response as the
+  historical original payload.
+
+### Previously observed seven dangling references
+
+A prior PostgreSQL 16 read-only audit found seven payload objects whose files
+were missing. This work does not reconnect to a database or attempt repair.
+Handle those references only through a separately approved recovery exercise:
+
+1. Preserve backups of the existing database and payload storage.
+2. Read and record each manifest's SHA-256, byte length, and URI without
+   changing append-only rows.
+3. Search prior session artifacts and approved backup locations for exact
+   original bytes.
+4. Verify each candidate's hash and byte length in isolation.
+5. Keep verified candidates in a quarantine/recovery path while they are
+   reviewed.
+6. Consider restoration only when the original content-addressed destination
+   is absent; never overwrite a conflicting file.
+7. If no exact source is found, record it as unrecoverable. Do not modify or
+   delete the manifest or associated observations, and do not substitute a new
+   SEC download for the old payload.
 
 ## Stage 2-3B-2C raw collector
 

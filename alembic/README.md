@@ -44,3 +44,13 @@ The baseline's downgrade is deliberately blocked to prevent accidental removal
 of legacy tables and data. Follow-up revisions should use reviewed,
 data-preserving upgrades; avoid destructive downgrades after application data
 has been written.
+
+## PostgreSQL integration tests
+
+Database-backed pytest fixtures require both `EVOTRADE_TEST_DATABASE_URL` and
+`DATABASE_URL` to target the local `evotrade_stage_3b2c_test` database on port
+5433. The fixture verifies the connected server is PostgreSQL 16.16 and the
+schema is at the current Alembic head before running a test. It wraps each
+test's database writes in an outer transaction and rolls them back; payload
+files are confined to that test's temporary directory. Do not point either
+variable at a development, production, or PostgreSQL 17 database.

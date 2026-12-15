@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.orm import sessionmaker
 
 from app.db.models import AssetIdentifierRecord, AssetTickerHistoryRecord, MarketBarRecord
 from app.services import market_repository as repository
@@ -22,20 +20,10 @@ from app.services.persistence import PersistenceError
 
 
 @pytest.fixture
-def postgres_repo(monkeypatch):
-    database_url = os.environ.get("EVOTRADE_TEST_DATABASE_URL")
-    if not database_url:
-        pytest.skip("Set EVOTRADE_TEST_DATABASE_URL to a dedicated migrated PostgreSQL test database")
-    engine = create_engine(database_url)
-    with engine.connect() as connection:
-        revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one_or_none()
-    if revision != "0006_collect_store":
-        engine.dispose()
-        pytest.fail("PostgreSQL test database must be migrated with alembic upgrade head before repository tests")
-    TestSession = sessionmaker(autocommit=False, autoflush=False, bind=engine, expire_on_commit=False)
+def postgres_repo(monkeypatch, postgres_test_database):
+    engine, TestSession = postgres_test_database
     monkeypatch.setattr(repository, "SessionLocal", TestSession)
-    yield engine, TestSession
-    engine.dispose()
+    return engine, TestSession
 
 
 def _identity(provider: str = "alpaca", symbol: str | None = None, provider_asset_id: str | None = None, observed_at=None):

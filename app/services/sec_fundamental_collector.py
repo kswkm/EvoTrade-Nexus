@@ -27,6 +27,7 @@ from app.services.sec_collection_policy import (
     SEC_PROVIDER,
     SECCollectionPolicyError,
     normalize_cik,
+    normalize_cik_allowlist,
     normalize_company_name,
     normalize_ticker,
     payload_idempotency_key,
@@ -164,6 +165,25 @@ class SECFundamentalCollector:
         self.raw_payload_store = raw_payload_store
         self.repository = repository
         self._clock = now
+        try:
+            self._approved_ciks = normalize_cik_allowlist(
+                client.settings.sec_approved_ciks
+            )
+        except SECCollectionPolicyError as exc:
+            raise SECCollectorError("configured SEC CIK allowlist is invalid") from exc
+        if client.settings.app_env == "production":
+            if not self._approved_ciks:
+                raise SECCollectorError(
+                    "SEC CIK allowlist must be configured before production collection"
+                )
+            configured_store = LocalRawPayloadStore.from_settings(client.settings)
+            if (
+                raw_payload_store.root != configured_store.root
+                or raw_payload_store.max_bytes != configured_store.max_bytes
+            ):
+                raise SECCollectorError(
+                    "production payload store must match the configured root and quota"
+                )
 
     def resolve_ticker_candidates(
         self,
@@ -257,9 +277,15 @@ class SECFundamentalCollector:
         *,
         idempotency_key: str,
     ) -> SECCollectionResult:
+        if not self._approved_ciks:
+            raise SECCollectorError("SEC CIK allowlist is not configured")
         normalized_ciks = tuple(sorted({normalize_cik(cik) for cik in ciks}))
         if not normalized_ciks:
             raise SECCollectorError("at least one CIK is required")
+        if not set(normalized_ciks).issubset(self._approved_ciks):
+            raise SECCollectorError(
+                "one or more requested CIKs are not in the approved SEC CIK allowlist"
+            )
         scope = {
             "operation": "raw_fundamental_collection",
             "ciks": list(normalized_ciks),

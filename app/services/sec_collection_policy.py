@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable
 
 
 SEC_PROVIDER = "sec_edgar"
@@ -26,6 +27,27 @@ def normalize_cik(value: str | int) -> str:
     if not _CIK_RE.fullmatch(cik) or int(cik) == 0:
         raise SECCollectionPolicyError("CIK must contain one to ten non-zero digits")
     return cik.zfill(10)
+
+
+def normalize_cik_allowlist(
+    values: str | Iterable[str | int],
+) -> frozenset[str]:
+    if isinstance(values, str):
+        if not values.strip():
+            return frozenset()
+        entries: Iterable[str | int] = values.split(",")
+    else:
+        entries = values
+
+    normalized: set[str] = set()
+    try:
+        for value in entries:
+            if isinstance(value, str) and not value.strip():
+                raise SECCollectionPolicyError("CIK allowlist contains an empty entry")
+            normalized.add(normalize_cik(value))
+    except TypeError as exc:
+        raise SECCollectionPolicyError("CIK allowlist must be a sequence of CIKs") from exc
+    return frozenset(normalized)
 
 
 def normalize_ticker(value: str) -> str:
