@@ -13,7 +13,7 @@ from sqlalchemy.pool import NullPool
 ALLOWED_TEST_DATABASE = "evotrade_stage_3b2c_test"
 ALLOWED_TEST_PORT = 5433
 ALLOWED_POSTGRES_VERSION_NUM = 160016
-EXPECTED_ALEMBIC_REVISION = "0006_collect_store"
+EXPECTED_ALEMBIC_REVISION = "0007_fundamental_metric_registry"
 APPEND_ONLY_TABLES = (
     "fundamental_entities",
     "fundamental_observations",
@@ -27,6 +27,25 @@ APPEND_ONLY_TABLES = (
     "fundamental_collection_run_payloads",
     "fundamental_observation_payloads",
     "fundamental_observation_lineage",
+    "metric_registries",
+    "registry_metrics",
+    "metric_definition_versions",
+    "taxonomy_mapping_versions",
+    "taxonomy_mapping_concepts",
+    "policy_versions",
+    "normalization_versions",
+    "registry_snapshots",
+    "registry_snapshot_memberships",
+    "registry_snapshot_policy_refs",
+    "registry_snapshot_dependencies",
+    "registry_approvals",
+    "registry_evidence",
+    "registry_evidence_links",
+    "registry_snapshot_lifecycle_events",
+    "fundamental_observation_pit_assessments",
+    "feature_run_registry_metrics",
+    "feature_run_metric_observation_inputs",
+    "feature_run_derived_metric_inputs",
 )
 
 
